@@ -938,6 +938,13 @@
 
   function render(options = {}) {
     const { initial = false, highlightId = null } = options;
+    const activeCardId = options.focusCardId ||
+      (document.activeElement?.closest?.('.task-card')?.dataset.id || null);
+    const restoreCardFocus = Boolean(
+      activeCardId &&
+      document.activeElement !== searchInput &&
+      !document.querySelector('dialog[open]')
+    );
 
     STATUSES.forEach((status) => {
       const list = listElements[status];
@@ -971,11 +978,11 @@
       requestAnimationFrame(() => highlightCard(highlightId));
     }
 
-    if (options.focusCardId) {
-      const focusId = options.focusCardId;
+    if (restoreCardFocus && activeCardId) {
+      const focusId = activeCardId;
       requestAnimationFrame(() => {
-        const card = findCardElement(focusId);
-        if (card && document.activeElement !== searchInput) card.focus();
+        if (document.querySelector('dialog[open]') || document.activeElement === searchInput) return;
+        findCardElement(focusId)?.focus({ preventScroll: true });
       });
     }
   }
