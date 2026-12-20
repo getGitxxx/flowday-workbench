@@ -33,6 +33,13 @@ import timeEntryItemHandler from './routes/time-entries/item.js';
 import dailyPlanHandler from './routes/daily-plan.js';
 import dailyReportHandler from './routes/reports/daily.js';
 import cronDailyReportHandler from './routes/cron/daily-report.js';
+import remindersHandler from './routes/reminders/index.js';
+import reminderItemHandler from './routes/reminders/item.js';
+import notificationsHandler from './routes/notifications/index.js';
+import recurringHandler from './routes/recurring/index.js';
+import calendarTokensHandler from './routes/calendar/tokens.js';
+import calendarFeedHandler from './routes/calendar/feed.js';
+import cronRemindersHandler from './routes/cron/reminders.js';
 import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
 import vercelWebhookHandler from './routes/webhooks/vercel.js';
@@ -123,6 +130,20 @@ function resolveRoute(pathname) {
       return dailyReportHandler;
     case '/cron/daily-report':
       return cronDailyReportHandler;
+    case '/reminders':
+      return remindersHandler;
+    case '/reminders/item':
+      return reminderItemHandler;
+    case '/notifications':
+      return notificationsHandler;
+    case '/recurring':
+      return recurringHandler;
+    case '/calendar/tokens':
+      return calendarTokensHandler;
+    case '/calendar/feed':
+      return calendarFeedHandler;
+    case '/cron/reminders':
+      return cronRemindersHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':

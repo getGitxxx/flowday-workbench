@@ -445,7 +445,7 @@
           <textarea id="reportEditor" spellcheck="true" placeholder="点击“生成日报”，或直接在此撰写。">${escapeHtml(content)}</textarea>
           <article class="report-preview markdown-preview" id="reportPreview" hidden></article>
         </div>
-        ${report?.generatedData ? `<div class="report-facts">事实计数：任务 ${report.generatedData.tasks ?? report.generatedData.completedTasks ?? 0} · PR ${report.generatedData.pullRequests ?? 0} · CI ${report.generatedData.checks ?? 0} · 部署 ${report.generatedData.deployments ?? 0} · 工时 ${formatMinutes(report.generatedData.totalMinutes)}</div>` : '<div class="report-facts">生成内容会映射任务、PR、CI、部署、工时与阻塞，并保留可点击来源。</div>'}
+        ${report?.generatedData ? `<div class="report-facts">事实计数：任务 ${report.generatedData.taskIds?.length ?? report.generatedData.completedTasks ?? 0} · PR ${report.generatedData.pullRequests ?? 0} · CI ${report.generatedData.checks ?? 0} · 部署 ${report.generatedData.deployments ?? 0} · 工时 ${formatMinutes(report.generatedData.totalMinutes)}</div>` : '<div class="report-facts">生成内容会映射任务、PR、CI、部署、工时与阻塞，并保留可点击来源。</div>'}
       </section>
     `;
 

@@ -1,0 +1,24 @@
+name: reminder-scan
+
+on:
+  schedule:
+    # 09:10 Asia/Shanghai (01:10 UTC). GitHub scheduled jobs can be delayed.
+    - cron: '10 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Scan due reminders and recurring tasks
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_SECRET"
+          curl -fsS --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://flowday-workbench.vercel.app/api/cron/reminders"
