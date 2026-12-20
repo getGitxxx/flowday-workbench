@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "description": "Flowday production-grade personal engineering workbench",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/getGitxxx/flowday-workbench.git"
+  },
   "engines": {
     "node": ">=22"
   },
