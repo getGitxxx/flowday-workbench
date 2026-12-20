@@ -2,6 +2,7 @@ import { query, withTransaction } from '../../../lib/db.js';
 import { asyncHandler, readRawBody, sendError, sendJson } from '../../../lib/http.js';
 import { githubSignatureIsValid, stableDeliveryId } from '../../../lib/webhook-security.js';
 import { getOwnerUserId, normalizeGitHubObject, upsertExternalObject } from '../../../lib/github.js';
+import { upsertInboxEvent } from '../../../lib/inbox.js';
 
 const SUPPORTED_EVENTS = new Set(['ping', 'issues', 'pull_request']);
 
@@ -123,6 +124,30 @@ export default asyncHandler(async function githubWebhook(req, res) {
           })
         ]
       );
+
+      const severity = object.state === 'merged' || (eventType === 'pull_request' && payload.action === 'opened')
+        ? 'success'
+        : object.state === 'closed'
+          ? 'warning'
+          : 'info';
+
+      await upsertInboxEvent(client, userId, {
+        source: 'github',
+        eventType: `${eventType}.${payload.action || 'update'}`,
+        severity,
+        title: `${object.objectType === 'pull_request' ? 'PR' : 'Issue'} #${object.number} · ${object.title}`,
+        summary: `${object.repoFullName || ''} 当前状态：${object.state}`,
+        url: object.url,
+        repoFullName: object.repoFullName,
+        externalObjectId: external.id,
+        fingerprint: `github:${object.objectType}:${object.repoFullName}:${object.number}`,
+        payload: {
+          action: payload.action || null,
+          number: object.number,
+          state: object.state,
+          sender: payload.sender?.login || null
+        }
+      });
     });
 
     await query(

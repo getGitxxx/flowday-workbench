@@ -1,6 +1,7 @@
 import { requireUser } from '../../../lib/auth.js';
 import { sendJson, sendError, asyncHandler } from '../../../lib/http.js';
 import { query } from '../../../lib/db.js';
+import { syncDeliveryState } from '../../../lib/delivery-sync.js';
 
 async function taskOwned(taskId, userId) {
   const result = await query(
@@ -14,9 +15,14 @@ export default asyncHandler(async function deliveryDetail(req, res) {
   const user = await requireUser(req, res);
   if (!user) return;
 
+  if (req.method === 'POST') {
+    const result = await syncDeliveryState();
+    return sendJson(res, result.ok ? 200 : 502, result);
+  }
+
   if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET');
-    return sendError(res, 405, 'METHOD_NOT_ALLOWED', '仅支持 GET 请求。');
+    res.setHeader('Allow', 'GET, POST');
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', '仅支持 GET 或 POST 请求。');
   }
 
   const url = new URL(req.url, 'http://localhost');

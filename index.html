@@ -202,6 +202,9 @@
         <span class="saved-view-empty" id="savedViewsEmpty">当前筛选可保存</span>
       </div>
       <div class="view-bar-actions">
+        <button class="view-bar-button inbox-entry" id="inboxButton" type="button" aria-haspopup="dialog">
+          收件箱<span class="inbox-count-badge" id="inboxCount" hidden>0</span>
+        </button>
         <button class="view-bar-button" id="saveViewButton" type="button">保存当前视图</button>
         <button class="view-bar-button" id="bulkModeButton" type="button" aria-pressed="false">批量选择</button>
         <button class="view-bar-button" id="keyboardHelpButton" type="button" aria-haspopup="dialog">快捷键</button>
@@ -512,5 +515,6 @@
   <script type="module" src="js/attachments-panel.js"></script>
   <script type="module" src="js/github-panel.js"></script>
   <script type="module" src="js/delivery-panel.js"></script>
+  <script type="module" src="js/inbox.js"></script>
 </body>
 </html>

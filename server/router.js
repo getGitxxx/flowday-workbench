@@ -23,6 +23,10 @@ import deliverySummaryHandler from './routes/delivery/summary.js';
 import attachmentsHandler from './routes/attachments/index.js';
 import attachmentDownloadHandler from './routes/attachments/download.js';
 import attachmentDeleteHandler from './routes/attachments/delete.js';
+import inboxHandler from './routes/inbox/index.js';
+import inboxBatchHandler from './routes/inbox/batch.js';
+import inboxItemHandler from './routes/inbox/item.js';
+import inboxConvertHandler from './routes/inbox/convert.js';
 import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
 import vercelWebhookHandler from './routes/webhooks/vercel.js';
@@ -93,6 +97,14 @@ function resolveRoute(pathname) {
       return attachmentDownloadHandler;
     case '/attachments/delete':
       return attachmentDeleteHandler;
+    case '/inbox':
+      return inboxHandler;
+    case '/inbox/batch':
+      return inboxBatchHandler;
+    case '/inbox/item':
+      return inboxItemHandler;
+    case '/inbox/convert':
+      return inboxConvertHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':

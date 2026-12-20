@@ -1,6 +1,8 @@
 import { query } from '../../../lib/db.js';
 import { asyncHandler, readRawBody, sendError, sendJson } from '../../../lib/http.js';
 import { flowdaySignatureIsValid, stableDeliveryId } from '../../../lib/webhook-security.js';
+import { getOwnerUserId } from '../../../lib/github.js';
+import { summarizeGenericEvent, upsertInboxEvent } from '../../../lib/inbox.js';
 
 async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -37,10 +39,11 @@ async function handler(req, res) {
   const deliveryId = stableDeliveryId('generic', rawBody, req.headers['x-delivery-id']);
   const eventType = String(req.headers['x-event-type'] || payload.type || 'event').slice(0, 100);
 
-  await query(
+  const received = await query(
     `INSERT INTO webhook_events (provider, delivery_id, event_type, signature_valid, status, headers, payload, processed_at)
      VALUES ('generic', $1, $2, true, 'received', $3::jsonb, $4::jsonb, now())
-     ON CONFLICT (provider, delivery_id) DO NOTHING`,
+     ON CONFLICT (provider, delivery_id) DO NOTHING
+     RETURNING id`,
     [
       deliveryId,
       eventType,
@@ -50,6 +53,36 @@ async function handler(req, res) {
       }),
       JSON.stringify(payload)
     ]
+  );
+
+  if (received.rowCount === 0) {
+    return sendJson(res, 200, { ok: true, duplicate: true, deliveryId });
+  }
+
+  const userId = await getOwnerUserId();
+  if (userId) {
+    const summary = summarizeGenericEvent(eventType, payload);
+    const fingerprintInput = req.headers['x-event-fingerprint'] || payload.fingerprint || payload.dedupeKey;
+    await upsertInboxEvent(query, userId, {
+      source: 'generic',
+      eventType,
+      severity: summary.severity,
+      title: summary.title,
+      summary: summary.summary,
+      url: summary.url,
+      repoFullName: payload.repository?.full_name || payload.repo || null,
+      payload: {
+        ...payload,
+        deliveryId,
+        headers: { 'x-event-type': eventType }
+      },
+      ...(fingerprintInput ? { fingerprint: `generic:${String(fingerprintInput).slice(0, 180)}` } : {})
+    });
+  }
+
+  await query(
+    `UPDATE webhook_events SET status='processed', processed_at=now() WHERE id=$1`,
+    [received.rows[0].id]
   );
 
   return sendJson(res, 200, { ok: true, deliveryId });
