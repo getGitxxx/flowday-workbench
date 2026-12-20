@@ -2785,6 +2785,494 @@ body.bulk-mode .card-actions {
   cursor: not-allowed;
 }
 
+/* ---------------------- Markdown 清单与附件 ---------------------- */
+
+.task-extras {
+  margin: 2px 0 18px;
+}
+
+.detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.detail-tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(17, 21, 15, 0.055);
+}
+
+.detail-tab {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.detail-tab.is-active {
+  background: #151914;
+  color: #f4f7ee;
+}
+
+.checklist-count {
+  margin-left: 4px;
+  color: inherit;
+  opacity: 0.62;
+  font-size: 10px;
+}
+
+.template-select select {
+  max-width: 142px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  padding: 7px 11px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.markdown-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 7px;
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.markdown-preview-toggle {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--ink);
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.markdown-preview-toggle.is-active {
+  background: rgba(216, 247, 90, 0.3);
+  border-color: rgba(130, 151, 35, 0.3);
+}
+
+.markdown-editor {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.54);
+  padding: 12px 14px;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.markdown-preview {
+  min-height: 150px;
+  max-height: 310px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.4);
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.markdown-preview h3,
+.markdown-preview h4,
+.markdown-preview h5,
+.markdown-preview h6 {
+  margin: 14px 0 7px;
+  font-size: 14px;
+  font-weight: 620;
+}
+
+.markdown-preview p {
+  margin: 7px 0;
+}
+
+.markdown-preview ul,
+.markdown-preview ol {
+  margin: 7px 0;
+  padding-left: 21px;
+}
+
+.markdown-preview code {
+  border-radius: 6px;
+  background: rgba(17, 21, 15, 0.08);
+  padding: 1px 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.markdown-preview pre.md-code {
+  overflow-x: auto;
+  border-radius: 12px;
+  background: #171c14;
+  color: #e9f1d8;
+  padding: 12px 13px;
+}
+
+.markdown-preview pre.md-code code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.markdown-preview a {
+  color: #52651b;
+  text-underline-offset: 3px;
+}
+
+.checklist-editor {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist-empty {
+  margin: 0;
+  padding: 11px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 13px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.checklist-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.checklist-check {
+  position: relative;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.checklist-check input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.checklist-box {
+  width: 17px;
+  height: 17px;
+  margin: 1px 0 0 1px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.checklist-check input:checked + .checklist-box {
+  border-color: #7e971f;
+  background: var(--lime);
+  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.62);
+}
+
+.checklist-check input:focus-visible + .checklist-box {
+  outline: 2px solid #6e8520;
+  outline-offset: 2px;
+}
+
+.checklist-text {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.checklist-item.is-done .checklist-text {
+  color: var(--muted-light);
+  text-decoration: line-through;
+}
+
+.checklist-remove {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted-light);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.checklist-remove:hover {
+  background: rgba(17, 21, 15, 0.07);
+  color: var(--ink);
+}
+
+.checklist-add {
+  display: flex;
+  gap: 8px;
+}
+
+.checklist-add input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.54);
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.checklist-add button {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  background: #151914;
+  color: #f4f7ee;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.attachments-panel {
+  margin: 0 0 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.attachments-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.attachments-eyebrow {
+  margin: 0 0 4px;
+  color: var(--muted-light);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+}
+
+.attachments-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 520;
+}
+
+.attachments-hint {
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.attachment-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.attachment-empty {
+  margin: 0;
+  color: var(--muted-light);
+  font-size: 12px;
+}
+
+.attachment-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.attachment-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.attachment-link img {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+
+.attachment-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  background: rgba(17, 21, 15, 0.08);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.attachment-meta {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.attachment-meta strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-meta small {
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.attachment-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 10px;
+}
+
+.attachment-actions a,
+.attachment-actions button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.attachment-actions a:hover,
+.attachment-actions button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.attachment-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 76px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.attachment-drop:hover,
+.attachment-drop.is-dragging,
+.attachment-drop:focus-visible {
+  border-color: rgba(130, 151, 35, 0.48);
+  background: rgba(216, 247, 90, 0.16);
+  outline: none;
+}
+
+.attachment-drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.attachment-drop-title {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.attachment-drop-sub {
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.attachment-message {
+  min-height: 16px;
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.attachment-message[data-tone='error'] {
+  color: #8a4b35;
+}
+
+.attachment-message[data-tone='success'] {
+  color: #4d681d;
+}
+
+@media (max-width: 560px) {
+  .detail-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .template-select select {
+    max-width: none;
+    width: 100%;
+  }
+
+  .checklist-item {
+    grid-template-columns: 24px minmax(0, 1fr) 24px;
+  }
+
+  .attachment-row {
+    align-items: flex-start;
+  }
+
+  .attachment-actions {
+    flex-direction: column;
+    gap: 6px;
+  }
+}
+
 /* ---------------------- GitHub 关联面板 ---------------------- */
 
 .github-panel {

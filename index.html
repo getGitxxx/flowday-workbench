@@ -387,6 +387,11 @@
           placeholder="补充一点上下文、目标或下一步…"></textarea>
       </div>
 
+      <input type="hidden" id="taskMarkdownInput" name="markdown">
+      <input type="hidden" id="taskChecklistInput" name="checklist">
+      <div class="task-extras" id="taskExtras"></div>
+      <div class="attachments-panel" id="attachmentsPanel" hidden></div>
+
       <div class="field">
         <label for="taskTags">标签 <span class="label-optional">用逗号分隔</span></label>
         <input
@@ -503,6 +508,8 @@
   <script src="js/auth.js" defer></script>
   <script src="app.js" defer></script>
   <script type="module" src="js/command-palette.js"></script>
+  <script type="module" src="js/task-detail.js"></script>
+  <script type="module" src="js/attachments-panel.js"></script>
   <script type="module" src="js/github-panel.js"></script>
   <script type="module" src="js/delivery-panel.js"></script>
 </body>

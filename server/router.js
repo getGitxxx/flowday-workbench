@@ -20,6 +20,9 @@ import githubUnlinkHandler from './routes/github/unlink.js';
 import githubBranchHandler from './routes/github/branch.js';
 import deliveryHandler from './routes/delivery/index.js';
 import deliverySummaryHandler from './routes/delivery/summary.js';
+import attachmentsHandler from './routes/attachments/index.js';
+import attachmentDownloadHandler from './routes/attachments/download.js';
+import attachmentDeleteHandler from './routes/attachments/delete.js';
 import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
 import vercelWebhookHandler from './routes/webhooks/vercel.js';
@@ -84,6 +87,12 @@ function resolveRoute(pathname) {
       return deliveryHandler;
     case '/delivery/summary':
       return deliverySummaryHandler;
+    case '/attachments':
+      return attachmentsHandler;
+    case '/attachments/download':
+      return attachmentDownloadHandler;
+    case '/attachments/delete':
+      return attachmentDeleteHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':

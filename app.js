@@ -1258,6 +1258,14 @@
     }
 
     const note = noteInput.value.trim().slice(0, 220);
+    const markdown = document.querySelector('#taskMarkdownInput')?.value || '';
+    let checklist = [];
+    try {
+      const parsedChecklist = JSON.parse(document.querySelector('#taskChecklistInput')?.value || '[]');
+      if (Array.isArray(parsedChecklist)) checklist = parsedChecklist;
+    } catch {
+      checklist = [];
+    }
     const tags = normalizeTags(tagsInput.value);
     const dueDate = parseDateValue(dueDateInput.value) ? dueDateInput.value : null;
     const priority = ['low', 'normal', 'high'].includes(priorityInput.value)
@@ -1275,6 +1283,8 @@
         const previousStatus = task.status;
         task.title = title.slice(0, 80);
         task.note = note;
+        task.markdown = markdown;
+        task.checklist = checklist;
         task.tags = tags;
         task.dueDate = dueDate;
         task.priority = priority;
@@ -1290,6 +1300,8 @@
         id: uid(),
         title: title.slice(0, 80),
         note,
+        markdown,
+        checklist,
         tags,
         dueDate,
         priority,
