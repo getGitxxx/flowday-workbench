@@ -18,10 +18,21 @@ import viewItemHandler from './routes/views/[id].js';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function normalizePath(req) {
+  const rewritePath = req.query?.path;
+  if (rewritePath) {
+    const segments = Array.isArray(rewritePath) ? rewritePath : String(rewritePath).split('/');
+    return `/${segments.filter(Boolean).map((part) => decodeURIComponent(part)).join('/')}`;
+  }
+
   const slug = req.query?.slug;
   if (slug) {
     const segments = Array.isArray(slug) ? slug : [slug];
     return `/${segments.map((part) => decodeURIComponent(String(part))).join('/')}`;
+  }
+
+  const originalPath = req.headers?.['x-vercel-original-pathname'];
+  if (typeof originalPath === 'string' && originalPath.startsWith('/api/')) {
+    return originalPath.slice(4);
   }
 
   let pathname;
