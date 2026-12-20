@@ -18,8 +18,8 @@ export default asyncHandler(async function deleteAccount(req, res) {
   // audit_log.user_id is ON DELETE SET NULL, so the deletion record survives without user linkage.
   await query(
     `INSERT INTO audit_log (user_id,action,entity_type,entity_id,metadata)
-     VALUES ($1,'account.data_deleted_requested','user',$1::text,$2::jsonb)`,
-    [user.id, JSON.stringify({ at: new Date().toISOString() })]
+     VALUES ($1,'account.data_deleted_requested','user',$3,$2::jsonb)`,
+    [user.id, JSON.stringify({ at: new Date().toISOString() }), user.id]
   );
 
   // Users table cascades to all user-owned core data and sessions.
