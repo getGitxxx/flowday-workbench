@@ -18,7 +18,11 @@ import githubSearchHandler from './routes/github/search.js';
 import githubLinksHandler from './routes/github/links.js';
 import githubUnlinkHandler from './routes/github/unlink.js';
 import githubBranchHandler from './routes/github/branch.js';
+import deliveryHandler from './routes/delivery/index.js';
+import deliverySummaryHandler from './routes/delivery/summary.js';
+import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
+import vercelWebhookHandler from './routes/webhooks/vercel.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -72,6 +76,14 @@ function resolveRoute(pathname) {
       return genericWebhookHandler;
     case '/webhooks/github':
       return githubWebhookHandler;
+    case '/webhooks/vercel':
+      return vercelWebhookHandler;
+    case '/cron/sync-delivery':
+      return cronSyncDeliveryHandler;
+    case '/delivery':
+      return deliveryHandler;
+    case '/delivery/summary':
+      return deliverySummaryHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':

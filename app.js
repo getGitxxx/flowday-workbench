@@ -886,6 +886,9 @@
       card.append(tagRow);
     }
 
+    const deliveryRow = createElement('div', 'delivery-badges');
+    deliveryRow.dataset.deliveryTask = task.id;
+
     const footer = createElement('div', 'card-footer');
     const meta = createElement('div', 'card-meta');
 
@@ -914,7 +917,7 @@
     handle.setAttribute('aria-hidden', 'true');
 
     footer.append(meta, handle);
-    card.append(footer);
+    card.append(deliveryRow, footer);
 
     card.addEventListener('click', (event) => {
       if (bulkMode && !event.target.closest('button, a, input, textarea, select, label')) {
@@ -985,6 +988,8 @@
         findCardElement(focusId)?.focus({ preventScroll: true });
       });
     }
+
+    window.dispatchEvent(new CustomEvent('flowday:board-rendered'));
   }
 
   function highlightCard(id) {
