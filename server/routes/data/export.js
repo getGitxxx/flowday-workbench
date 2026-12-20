@@ -55,7 +55,7 @@ export default asyncHandler(async function fullExport(req, res) {
 
   await query(
     `INSERT INTO audit_log (user_id, action, entity_type, entity_id, metadata)
-     VALUES ($1,'data.exported','user_data',$1,$2::jsonb)`,
+     VALUES ($1,'data.exported','user_data',$1::text,$2::jsonb)`,
     [user.id, JSON.stringify({ counts, format: 'flowday-full-v2' })]
   );
 
