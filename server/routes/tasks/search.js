@@ -43,7 +43,9 @@ export default asyncHandler(async function searchTasks(req, res) {
               OR t.markdown ILIKE $3 ESCAPE '\\'
               OR EXISTS (
                 SELECT 1
-                  FROM unnest(t.tags) AS tag
+                  FROM jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(t.tags) = 'array' THEN t.tags ELSE '[]'::jsonb END
+                  ) AS tag
                  WHERE tag ILIKE $3 ESCAPE '\\'
               )
               OR EXISTS (
