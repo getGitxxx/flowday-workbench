@@ -139,6 +139,17 @@
   };
 
   let tasks = [];
+  let serverClockOffsetMs = 0;
+
+  function updateServerClock(serverTime) {
+    const serverMs = Date.parse(serverTime);
+    if (Number.isFinite(serverMs)) serverClockOffsetMs = serverMs - Date.now();
+  }
+
+  function clockNow() {
+    return Date.now() + serverClockOffsetMs;
+  }
+
   let displayedPercent = 0;
   let percentFrame = 0;
   let pendingHighlightId = null;
@@ -412,7 +423,7 @@
       const signature = taskSignature(task);
       const previous = syncBaseline.get(task.id);
       if (previous !== undefined && previous !== signature && !remoteApplying) {
-        task.updatedAt = Date.now();
+        task.updatedAt = clockNow();
       }
       syncBaseline.set(task.id, signature);
     });
@@ -1460,7 +1471,7 @@
 
     showToast(`已删除「${removedTask.title}」`, '撤销', () => {
       unmarkTaskDeleted(taskId);
-      removedTask.updatedAt = Date.now();
+      removedTask.updatedAt = clockNow();
       const insertIndex = Math.max(0, Math.min(index, tasks.length));
       tasks.splice(insertIndex, 0, removedTask);
       persistTasks();
@@ -1544,7 +1555,7 @@
 
     showToast(`已永久删除「${removedTask.title}」`, '撤销', () => {
       unmarkTaskDeleted(taskId);
-      removedTask.updatedAt = Date.now();
+      removedTask.updatedAt = clockNow();
       const insertIndex = Math.max(0, Math.min(index, tasks.length));
       tasks.splice(insertIndex, 0, removedTask);
       persistTasks();
@@ -2412,6 +2423,7 @@
       }
 
       const data = await response.json();
+      updateServerClock(data.serverTime);
       deleteQueue = {};
       saveDeleteQueue();
 
@@ -2474,6 +2486,7 @@
       const response = await window.FlowdayAuth.request('/api/tasks/sync?summary=1');
       if (!response.ok) throw new Error(`读取云端数据失败（${response.status}）`);
       const data = await response.json();
+      updateServerClock(data.serverTime);
       const remoteTasks = data.tasks || [];
       const state = loadSyncState();
 
@@ -2532,6 +2545,7 @@
     const response = await window.FlowdayAuth.request('/api/tasks/sync?summary=1');
     if (!response.ok) throw new Error(`读取云端数据失败（${response.status}）`);
     const data = await response.json();
+    updateServerClock(data.serverTime);
     await applyRemoteTasks(data.tasks || []);
     return data;
   }
@@ -2614,7 +2628,7 @@
     task.status = status;
     if (previousStatus !== status) {
       task.completedAt = status === 'done' ? Date.now() : null;
-      task.updatedAt = Date.now();
+      task.updatedAt = clockNow();
     }
     persistTasks();
     sortTasks(prefs.sortMode);
