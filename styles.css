@@ -2582,8 +2582,9 @@ body.auth-open {
 
 .bulk-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 18px;
+  gap: 14px 18px;
   margin-top: 10px;
   padding: 12px 15px;
   border: 1px solid rgba(255, 255, 255, 0.78);
@@ -2614,15 +2615,11 @@ body.auth-open {
 
 .bulk-controls {
   display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.bulk-controls::-webkit-scrollbar {
-  display: none;
 }
 
 .bulk-button-group {
@@ -2818,7 +2815,20 @@ body.bulk-mode .card-actions {
 
   .bulk-controls {
     width: 100%;
-    padding-bottom: 4px;
+    flex-basis: 100%;
+  }
+
+  .bulk-field {
+    flex: 1 1 calc(50% - 9px);
+  }
+
+  .bulk-tag-field {
+    flex-basis: 100%;
+  }
+
+  .bulk-tag-field input {
+    width: 100%;
+    flex: 1;
   }
 }
 
