@@ -1574,6 +1574,9 @@
 
     if (action === 'archive-done') archiveCompletedTasks();
     if (action === 'open-archive') openArchiveDialog();
+    if (action === 'capture-tokens') {
+      window.dispatchEvent(new CustomEvent('flowday:open-tokens'));
+    }
   }
 
   /* ----------------------------- 指针拖拽 ----------------------------- */
@@ -2216,9 +2219,86 @@
     if (cloudReady) scheduleCloudSync(300);
   });
 
+  function createTaskFromCapture(draft) {
+    const createdAt = Date.now();
+    const status = STATUSES.includes(draft.status) ? draft.status : 'todo';
+    const task = normalizeTask({
+      id: uid(),
+      title: draft.title,
+      note: draft.note || '',
+      tags: draft.tags || [],
+      dueDate: draft.dueDate || null,
+      priority: ['low', 'normal', 'high'].includes(draft.priority) ? draft.priority : 'normal',
+      status,
+      createdAt,
+      updatedAt: createdAt,
+      completedAt: status === 'done' ? createdAt : null,
+      archived: false,
+      archivedAt: null,
+      source: draft.source || null
+    });
+
+    tasks.push(task);
+    filters.query = '';
+    filters.quick = 'all';
+    if (searchInput) {
+      searchInput.value = '';
+      clearSearchButton.hidden = true;
+    }
+    persistTasks();
+    sortTasks(prefs.sortMode);
+    render({ highlightId: task.id });
+    return task;
+  }
+
+  function moveTaskToStatus(taskId, status) {
+    const task = findTask(taskId);
+    if (!task || !STATUSES.includes(status)) return null;
+
+    const previousStatus = task.status;
+    task.status = status;
+    if (previousStatus !== status) {
+      task.completedAt = status === 'done' ? Date.now() : null;
+      task.updatedAt = Date.now();
+    }
+    persistTasks();
+    sortTasks(prefs.sortMode);
+    render({ highlightId: task.id });
+    return task;
+  }
+
   window.FlowdayBoard = {
     syncNow: () => syncWithCloud(),
     getSyncState: () => ({ cloudReady, syncInFlight, deleteQueueSize: Object.keys(deleteQueue).length })
+  };
+
+  window.FlowdayBoardActions = {
+    createTask: createTaskFromCapture,
+    moveTask: moveTaskToStatus,
+    openCreate: openCreateDialog,
+    openEdit: openEditDialog,
+    getTasks: () => cloneTasks(tasks.filter((task) => !task.deletedAt)),
+    focusSearch(query = '') {
+      if (!searchInput) return;
+      searchInput.focus();
+      searchInput.value = query;
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    setQuickFilter(filter) {
+      const button = document.querySelector(`[data-filter="${filter}"]`);
+      button?.click();
+    },
+    runDataAction(action) {
+      const button = document.querySelector(`[data-action="${action}"]`);
+      if (!button) return false;
+      button.click();
+      return true;
+    },
+    setSortMode(mode) {
+      if (!sortSelect || ![...sortSelect.options].some((option) => option.value === mode)) return;
+      sortSelect.value = mode;
+      sortSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   };
 
   let boardInitialized = false;
