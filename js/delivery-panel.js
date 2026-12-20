@@ -150,7 +150,8 @@ function buildDetailPanel() {
     const button = panel.querySelector('#deliveryCompleteButton');
     button.disabled = true;
     button.textContent = '已标记完成';
-    panel.querySelector('#deliveryMessage').textContent = '任务状态与 completed_at 已更新并同步。';
+    completeRow.hidden = true;
+    panel.querySelector('#deliveryMessage').textContent = '任务已完成；关闭编辑窗口后自动同步。';
     loadSummary(true);
   });
 
@@ -242,7 +243,10 @@ function renderDetail(data) {
     list.append(row);
   });
 
-  if (completeRow) completeRow.hidden = !data.canComplete;
+  const currentTask = window.FlowdayBoardActions?.getTasks?.().find((task) => task.id === currentTaskId);
+  if (completeRow) {
+    completeRow.hidden = !data.canComplete || currentTask?.status === 'done';
+  }
   if (message) {
     message.textContent = data.syncedAt ? `状态同步于 ${formatTime(data.syncedAt)}` : '';
   }

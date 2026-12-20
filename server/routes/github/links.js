@@ -24,7 +24,10 @@ async function listLinks(taskId, userId) {
     `SELECT eo.*, tel.relation, tel.created_at AS linked_at
        FROM task_external_links tel
        JOIN external_objects eo ON eo.id = tel.external_object_id
-      WHERE tel.task_id = $1 AND eo.user_id = $2
+      WHERE tel.task_id = $1
+        AND eo.user_id = $2
+        AND eo.provider = 'github'
+        AND eo.object_type IN ('issue', 'pull_request')
       ORDER BY tel.created_at DESC`,
     [taskId, userId]
   );

@@ -28,6 +28,8 @@ export default asyncHandler(async function githubUnlink(req, res) {
         AND tel.external_object_id = $2::uuid
         AND eo.id = tel.external_object_id
         AND eo.user_id = $3
+        AND eo.provider = 'github'
+        AND eo.object_type IN ('issue', 'pull_request')
         AND ($4 = '' OR tel.relation = $4)
      RETURNING tel.relation`,
     [taskId, externalObjectId, user.id, relation]
