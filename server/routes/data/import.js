@@ -36,7 +36,16 @@ export default asyncHandler(async function fullImport(req, res) {
     return sendError(res, 405, 'METHOD_NOT_ALLOWED', '仅支持 POST。');
   }
 
-  const body = await readJsonBody(req, { limitBytes: 4_000_000 });
+  const MAX_IMPORT_BYTES = 4_000_000;
+  const contentLength = Number(req.headers['content-length'] || 0);
+  if (contentLength > MAX_IMPORT_BYTES) {
+    return sendError(res, 413, 'BODY_TOO_LARGE', '导入文件超过 4MB，请拆分后恢复。');
+  }
+
+  const body = await readJsonBody(req, { limitBytes: MAX_IMPORT_BYTES });
+  if (Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_IMPORT_BYTES) {
+    return sendError(res, 413, 'BODY_TOO_LARGE', '导入内容超过 4MB。');
+  }
   const payload = body?.data && typeof body.data === 'object' ? body.data : body;
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.tasks)) {
     return sendError(res, 400, 'INVALID_EXPORT', '导出文件缺少 tasks 数组或 data 包装。');
