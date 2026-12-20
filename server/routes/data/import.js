@@ -47,12 +47,15 @@ function remapReportData(generatedData, taskIdMap) {
   if (!generatedData || typeof generatedData !== 'object' || Array.isArray(generatedData)) {
     return {};
   }
-  if (!Array.isArray(generatedData.taskIds)) return generatedData;
+  const mapIds = (ids) => [...new Set(
+    (Array.isArray(ids) ? ids : [])
+      .map((id) => taskIdMap.get(String(id)))
+      .filter(Boolean)
+  )];
   return {
     ...generatedData,
-    taskIds: [...new Set(
-      generatedData.taskIds.map((id) => taskIdMap.get(String(id))).filter(Boolean)
-    )]
+    taskIds: mapIds(generatedData.taskIds),
+    focusTaskIds: mapIds(generatedData.focusTaskIds)
   };
 }
 
@@ -254,13 +257,13 @@ export default asyncHandler(async function fullImport(req, res) {
       const mappedTaskId = taskIdMap.get(link.task_id);
       const mappedObjectId = externalObjectMap.get(link.external_object_id);
       if (!mappedTaskId || !mappedObjectId) continue;
-      await client.query(
+      const inserted = await client.query(
         `INSERT INTO task_external_links (task_id, external_object_id, relation, created_at)
          VALUES ($1,$2,$3,$4)
          ON CONFLICT (task_id, external_object_id, relation) DO NOTHING`,
         [mappedTaskId, mappedObjectId, link.relation || 'related', dateOrNow(link.created_at)]
       );
-      counts.links += 1;
+      if (inserted.rowCount > 0) counts.links += 1;
     }
 
     for (const event of asArray(payload.taskEvents)) {
@@ -385,7 +388,7 @@ export default asyncHandler(async function fullImport(req, res) {
       const mappedInboxId = inboxIdMap.get(event.id) || mapUuid(user.id, 'inbox_event', event.fingerprint);
       const mappedObjectId = externalObjectMap.get(event.external_object_id) || null;
       const mappedTaskId = taskIdMap.get(event.task_id) || null;
-      await client.query(
+      const inserted = await client.query(
         `INSERT INTO inbox_events
            (id,user_id,fingerprint,source,event_type,severity,title,summary,url,repo_full_name,
             external_object_id,task_id,occurrence_count,status,payload,first_seen_at,last_seen_at,resolved_at)
@@ -401,7 +404,7 @@ export default asyncHandler(async function fullImport(req, res) {
           dateOrNow(event.last_seen_at), event.resolved_at ? dateOrNow(event.resolved_at) : null
         ]
       );
-      counts.inboxEvents += 1;
+      if (inserted.rowCount > 0) counts.inboxEvents += 1;
     }
 
     for (const reminder of reminders) {

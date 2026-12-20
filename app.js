@@ -61,7 +61,6 @@
 
   const dataMenuButton = document.querySelector('#dataMenuButton');
   const dataMenu = document.querySelector('#dataMenu');
-  const importFileInput = document.querySelector('#importFileInput');
 
   const savedViewsBar = document.querySelector('#savedViewsBar');
   const savedViewsEmpty = document.querySelector('#savedViewsEmpty');
@@ -160,7 +159,6 @@
   let toastActionHandler = null;
 
   let dragState = null;
-  let importMode = 'merge';
 
   const filters = {
     query: '',
@@ -1314,9 +1312,9 @@
         checklist = [];
       }
     }
-    if (!detailsReady && existingDetail) {
-      markdown = existingDetail.markdown;
-      checklist = existingDetail.checklist;
+    if (!detailsReady) {
+      showToast('任务详情尚未加载成功；请重试，或先复制笔记/清单内容后取消。本次未保存，避免覆盖云端详情。');
+      return;
     }
 
     const tags = normalizeTags(tagsInput.value);
@@ -1676,70 +1674,6 @@
     showToast(`已导出 ${tasks.length} 项任务`);
   }
 
-  function ensureUniqueIds(importedTasks) {
-    const usedIds = new Set(tasks.map((task) => task.id));
-    const batchIds = new Set();
-
-    importedTasks.forEach((task) => {
-      if (!task.id || usedIds.has(task.id) || batchIds.has(task.id)) {
-        task.id = uid();
-      }
-      batchIds.add(task.id);
-      usedIds.add(task.id);
-    });
-  }
-
-  async function handleImportFileChange(event) {
-    const file = event.target.files && event.target.files[0];
-    event.target.value = '';
-    if (!file) return;
-
-    const previousTasks = cloneTasks(tasks);
-
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const list = Array.isArray(parsed) ? parsed : parsed.tasks;
-
-      if (!Array.isArray(list)) {
-        throw new Error('导入文件中没有任务数组');
-      }
-
-      const imported = list.map(normalizeTask).filter(Boolean);
-      if (imported.length === 0) {
-        throw new Error('没有可导入的有效任务');
-      }
-
-      ensureUniqueIds(imported);
-
-      if (importMode === 'replace') {
-        tasks = imported;
-      } else {
-        tasks = [...tasks, ...imported];
-      }
-
-      sortTasks(prefs.sortMode);
-      persistTasks();
-      render();
-
-      const modeLabel = importMode === 'replace' ? '替换' : '合并';
-      showToast(
-        `已${modeLabel}导入 ${imported.length} 项任务`,
-        '撤销',
-        () => {
-          tasks = cloneTasks(previousTasks);
-          persistTasks();
-          render();
-          hideToast();
-        },
-        TOAST_MS
-      );
-    } catch (error) {
-      window.console.warn('导入失败：', error);
-      showToast('导入失败：请选择 Flowday 导出的 JSON 文件');
-    }
-  }
-
   /* ----------------------------- 数据菜单 ----------------------------- */
 
   function closeDataMenu() {
@@ -1774,16 +1708,6 @@
 
     if (action === 'export-json') exportJSON();
     if (action === 'export-csv') exportCSV();
-
-    if (action === 'import-merge') {
-      importMode = 'merge';
-      importFileInput.click();
-    }
-
-    if (action === 'import-replace') {
-      importMode = 'replace';
-      importFileInput.click();
-    }
 
     if (action === 'archive-done') archiveCompletedTasks();
     if (action === 'open-archive') openArchiveDialog();
@@ -2157,8 +2081,6 @@
   document.addEventListener('pointerdown', (event) => {
     if (!event.target.closest('.menu-wrap')) closeDataMenu();
   });
-
-  importFileInput.addEventListener('change', handleImportFileChange);
 
   taskForm.addEventListener('submit', (event) => {
     saveDialogTask(event).catch((error) => {

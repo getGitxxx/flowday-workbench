@@ -538,6 +538,9 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     const reminderId = crypto.randomUUID();
     const notificationId = crypto.randomUUID();
     const dedupeKey = `i5-dedupe-${stamp}`;
+    const externalObjectId = crypto.randomUUID();
+    const activeAttachmentId = crypto.randomUUID();
+    const inboxFingerprint = `i5-inbox-${stamp}`;
 
     const importData = {
           tasks: [{
@@ -582,12 +585,46 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
             pathname: 'deleted/path.txt',
             url: 'https://example.test/deleted.txt',
             deleted_at: new Date(stamp).toISOString()
+          }, {
+            id: activeAttachmentId,
+            task_id: taskId,
+            filename: 'I5_ACTIVE_ATTACHMENT.txt',
+            mime_type: 'text/plain',
+            size_bytes: 11,
+            pathname: 'active/path.txt',
+            url: 'https://example.test/active.txt',
+            search_text: 'I5_ATTACHMENT_SEARCH_TEXT',
+            created_at: new Date(stamp).toISOString()
           }],
           dailyReports: [{
             report_date: '2099-01-02',
             content_md: `[任务链接](/?task=${taskId})`,
-            generated_data: { taskIds: [taskId], count: 1 },
+            generated_data: { taskIds: [taskId], focusTaskIds: [taskId], count: 1 },
             edited: false,
+            created_at: new Date(stamp).toISOString()
+          }],
+          externalObjects: [{
+            id: externalObjectId,
+            provider: 'github',
+            object_type: 'issue',
+            external_id: `i5-issue-${stamp}`,
+            title: 'I5_IMPORTED_ISSUE',
+            state: 'open',
+            url: 'https://example.test/i5'
+          }],
+          taskExternalLinks: [{
+            task_id: taskId,
+            external_object_id: externalObjectId,
+            relation: 'related'
+          }],
+          inboxEvents: [{
+            id: crypto.randomUUID(),
+            fingerprint: inboxFingerprint,
+            source: 'generic',
+            event_type: 'test',
+            title: 'I5_IMPORTED_INBOX',
+            summary: '',
+            task_id: taskId,
             created_at: new Date(stamp).toISOString()
           }]
     };
@@ -602,6 +639,9 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     assert.equal(response.body.counts.reminders, 1);
     assert.equal(response.body.counts.notifications, 1);
     assert.equal(response.body.counts.attachmentsSkippedDeleted, 1);
+    assert.equal(response.body.counts.attachments, 1);
+    assert.equal(response.body.counts.links, 1);
+    assert.equal(response.body.counts.inboxEvents, 1);
 
     const task = await query(
       `SELECT id, deleted_at FROM tasks WHERE user_id=$1 AND title='I5_IMPORTED_DELETED_TASK'`,
@@ -635,6 +675,24 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     assert.match(importedReport.rows[0].content_md, new RegExp(`task=${mappedTaskId}`));
     assert.doesNotMatch(importedReport.rows[0].content_md, new RegExp(`task=${taskId}(?![\\w-])`));
     assert.deepEqual(importedReport.rows[0].generated_data.taskIds, [mappedTaskId]);
+    assert.deepEqual(importedReport.rows[0].generated_data.focusTaskIds, [mappedTaskId]);
+
+    const importedAttachment = await query(
+      `SELECT search_text FROM attachments WHERE user_id=$1 AND filename='I5_ACTIVE_ATTACHMENT.txt'`,
+      [ownerId]
+    );
+    assert.equal(importedAttachment.rowCount, 1);
+    assert.equal(importedAttachment.rows[0].search_text, 'I5_ATTACHMENT_SEARCH_TEXT');
+
+    const secondMerge = await api('/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'merge', data: importData })
+    });
+    assert.equal(secondMerge.status, 200);
+    assert.equal(secondMerge.body.counts.reminders, 0);
+    assert.equal(secondMerge.body.counts.notifications, 0);
+    assert.equal(secondMerge.body.counts.links, 0);
+    assert.equal(secondMerge.body.counts.inboxEvents, 0);
 
     // Replace mode must clean child tables without assuming user_id on links.
     const replace = await api('/api/data/import', {

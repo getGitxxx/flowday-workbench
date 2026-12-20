@@ -187,12 +187,9 @@
             <button class="menu-item" type="button" role="menuitem" data-action="export-json">导出 JSON 备份</button>
             <button class="menu-item" type="button" role="menuitem" data-action="export-csv">导出 CSV 表格</button>
             <div class="menu-separator" aria-hidden="true"></div>
-            <button class="menu-item" type="button" role="menuitem" data-action="import-merge">导入并合并</button>
-            <button class="menu-item" type="button" role="menuitem" data-action="import-replace">导入并替换全部</button>
-            <div class="menu-separator" aria-hidden="true"></div>
             <button class="menu-item" type="button" role="menuitem" data-action="archive-done">归档全部已完成</button>
             <button class="menu-item" type="button" role="menuitem" data-action="open-archive">打开归档箱</button>
-            <button class="menu-item" type="button" role="menuitem" id="dataCenterButton">回收站 / 审计 / 云端备份</button>
+            <button class="menu-item" type="button" role="menuitem" id="dataCenterButton">导入恢复 / 回收站 / 审计 / 云端备份</button>
             <button class="menu-item" type="button" role="menuitem" data-action="capture-tokens">快速捕获与 API Token</button>
           </div>
         </div>
@@ -251,8 +248,6 @@
         <button class="bulk-quiet" id="bulkExitButton" type="button">退出</button>
       </div>
     </div>
-
-    <input class="visually-hidden" id="importFileInput" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true" aria-label="导入 Flowday JSON 文件">
 
     <dialog class="task-dialog shortcuts-dialog" id="keyboardHelpDialog" aria-labelledby="shortcutsTitle">
       <div class="dialog-panel">
