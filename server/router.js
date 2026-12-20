@@ -1,4 +1,5 @@
-import { sendError } from '../lib/http.js';
+import { sendError, sendJson } from '../lib/http.js';
+import { rateLimit, rateLimitHeaders } from '../lib/rate-limit.js';
 
 import healthHandler from './routes/health.js';
 import captureHandler from './routes/capture.js';
@@ -41,6 +42,11 @@ import calendarTokensHandler from './routes/calendar/tokens.js';
 import calendarFeedHandler from './routes/calendar/feed.js';
 import metricsHandler from './routes/metrics/index.js';
 import metricsDrillHandler from './routes/metrics/drill.js';
+import dataExportHandler from './routes/data/export.js';
+import dataImportHandler from './routes/data/import.js';
+import deleteAccountHandler from './routes/data/delete-account.js';
+import trashHandler from './routes/trash/index.js';
+import auditHandler from './routes/audit/index.js';
 import cronRemindersHandler from './routes/cron/reminders.js';
 import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
@@ -150,6 +156,16 @@ function resolveRoute(pathname) {
       return metricsHandler;
     case '/metrics/drill':
       return metricsDrillHandler;
+    case '/data/export':
+      return dataExportHandler;
+    case '/data/import':
+      return dataImportHandler;
+    case '/data/delete-account':
+      return deleteAccountHandler;
+    case '/trash':
+      return trashHandler;
+    case '/audit':
+      return auditHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':
@@ -186,8 +202,32 @@ function withPathId(handler, id) {
   };
 }
 
+const MAX_REQUEST_BODY_BYTES = 8_500_000;
+
 export default async function router(req, res) {
   const pathname = normalizePath(req);
+
+  const limit = rateLimit(req, pathname);
+  const headers = rateLimitHeaders(limit);
+  if (Object.keys(headers).length) {
+    for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
+  }
+  if (!limit.allowed) {
+    res.setHeader('retry-after', String(Math.max(1, Math.ceil((limit.resetAt - Date.now()) / 1000))));
+    return sendJson(res, 429, {
+      error: { code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试。' }
+    });
+  }
+
+  if (['POST', 'PUT', 'PATCH'].includes(req.method || '')) {
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (contentLength > MAX_REQUEST_BODY_BYTES) {
+      return sendJson(res, 413, {
+        error: { code: 'BODY_TOO_LARGE', message: '请求体超过统一大小限制。' }
+      });
+    }
+  }
+
   const dynamicId = pathname.match(/^\/(?:tokens|views)\/([^/]+)$/)?.[1];
 
   if (dynamicId && !UUID_RE.test(dynamicId)) {

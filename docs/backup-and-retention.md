@@ -1,0 +1,36 @@
+# Flowday 数据备份与恢复说明
+
+## 在线数据库
+
+生产数据存储在 Vercel Postgres（Neon，region `iad1`）。Neon 提供托管高可用与平台级恢复能力；关键发布前应同时保留一份逻辑备份。
+
+## 手动逻辑备份
+
+在已执行 `vercel env pull .env.local` 的本机运行：
+
+```bash
+./scripts/backup.sh
+```
+
+脚本使用 `pg_dump --no-owner --no-privileges` 导出整个数据库并 gzip 压缩到 `backups/flowday-<UTC时间>.sql.gz`，同时生成 SHA-256 校验文件。`backups/` 已被 Git 忽略，不要把备份或连接串提交到仓库。
+
+恢复到空数据库：
+
+```bash
+gunzip -c backups/flowday-<时间>.sql.gz | psql "$DATABASE_URL"
+```
+
+恢复前应先创建新的 Neon 分支或独立数据库验证，避免直接覆盖生产。
+
+## 应用层全量导出
+
+登录后可在“数据 → 回收站 / 审计 / 云端备份”下载 `flowday-full` JSON，包含任务、Markdown/清单、工时、每日计划/日报、保存视图、Issue/PR/部署/Check 关联元数据、附件元数据、收件箱、提醒与指标快照。JSON 导入在单事务中完成，默认按原 ID 合并，因此任务—工时—外部对象关联保持一致；替换模式需要显式确认。
+
+附件二进制存储在私有 Vercel Blob store `flowday-attachments`，数据库仅保存对象键、URL 和元数据。必要时使用 Vercel Blob 的保留/复制能力另行备份对象。
+
+## 保留策略建议
+
+- 每日逻辑备份保留 14 天；每月备份保留 12 个月。
+- Neon 分支/PITR 的保留窗口以当前 Vercel/Neon 套餐为准；发布高风险迁移前手动创建分支。
+- 备份应加密复制到对象存储或密码管理器保护的位置；备份包含个人工作数据，不得公开。
+- 回收站任务保留至用户永久删除或账号删除；账号删除通过数据中心危险区二次确认执行，用户行级联清理其核心数据，审计动作保留无用户外键的记录。

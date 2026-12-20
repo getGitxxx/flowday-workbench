@@ -17,3 +17,6 @@ node_modules/
 # 本地引导凭据
 .auth*.json
 .auth*.txt
+
+# 本地数据库备份
+backups/
