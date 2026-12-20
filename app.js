@@ -3,6 +3,8 @@
 
   const STORAGE_KEY = 'flowday.workbench.v1';
   const PREFS_KEY = 'flowday.workbench.prefs.v1';
+  const DELETES_KEY = 'flowday.workbench.deletes.v1';
+  const SYNC_STATE_KEY = 'flowday.workbench.sync.v1';
   const STATUSES = ['todo', 'doing', 'done'];
   const STATUS_LABELS = {
     todo: '待办',
@@ -296,28 +298,144 @@
   }
 
   let storageAvailable = storageIsAccessible();
+  let cloudReady = false;
+  let syncTimer = 0;
+  let syncInFlight = false;
+  let syncQueuedAgain = false;
+  let remoteApplying = false;
+  let pendingRemoteTasks = null;
+  const syncBaseline = new Map();
+  let deleteQueue = loadDeleteQueue();
 
-  function persistTasks() {
-    if (!storageAvailable) {
-      showStorageWarning();
+  function readJsonStorage(key, fallback) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeJsonStorage(key, value) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
       return false;
     }
+  }
 
+  function loadDeleteQueue() {
+    const data = readJsonStorage(DELETES_KEY, {});
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  }
+
+  function saveDeleteQueue() {
+    writeJsonStorage(DELETES_KEY, deleteQueue);
+  }
+
+  function markTaskDeleted(id) {
+    if (!id) return;
+    deleteQueue[id] = Date.now();
+    saveDeleteQueue();
+  }
+
+  function unmarkTaskDeleted(id) {
+    if (!id || !deleteQueue[id]) return;
+    delete deleteQueue[id];
+    saveDeleteQueue();
+  }
+
+  function loadSyncState() {
+    return readJsonStorage(SYNC_STATE_KEY, {});
+  }
+
+  function saveSyncState(patch) {
+    const current = loadSyncState();
+    return writeJsonStorage(SYNC_STATE_KEY, { ...current, ...patch });
+  }
+
+  function taskSignature(task) {
+    return JSON.stringify([
+      task.title,
+      task.note,
+      task.status,
+      task.priority,
+      task.tags,
+      task.dueDate,
+      task.archived,
+      task.archivedAt,
+      task.completedAt,
+      task.sortIndex,
+      task.markdown || '',
+      task.checklist || []
+    ]);
+  }
+
+  function rebuildSyncBaseline() {
+    syncBaseline.clear();
+    tasks.forEach((task) => syncBaseline.set(task.id, taskSignature(task)));
+  }
+
+  function prepareTasksForPersist() {
+    const manualOrder = prefs.sortMode === 'manual';
+
+    tasks.forEach((task, index) => {
+      if (!Number.isFinite(Number(task.sortIndex))) {
+        task.sortIndex = Number(task.createdAt) || index;
+      }
+      if (manualOrder) task.sortIndex = index;
+
+      if (!Number.isFinite(Number(task.updatedAt))) {
+        task.updatedAt = Number(task.createdAt) || Date.now();
+      }
+
+      const signature = taskSignature(task);
+      const previous = syncBaseline.get(task.id);
+      if (previous !== undefined && previous !== signature && !remoteApplying) {
+        task.updatedAt = Date.now();
+      }
+      syncBaseline.set(task.id, signature);
+    });
+  }
+
+  function writeTasksToLocalStorage() {
+    if (!storageAvailable) return false;
     try {
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ version: 2, tasks })
-      );
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, tasks }));
       return true;
-    } catch (error) {
+    } catch {
       storageAvailable = false;
       showStorageWarning();
       return false;
     }
   }
 
+  function persistTasks(options = {}) {
+    if (!options.remote) prepareTasksForPersist();
+    const saved = writeTasksToLocalStorage();
+
+    if (!saved) {
+      showStorageWarning();
+      return false;
+    }
+
+    if (cloudReady && !options.skipSync && !remoteApplying) {
+      scheduleCloudSync();
+    }
+    return true;
+  }
+
   function showStorageWarning() {
-    storageNote.textContent = '浏览器未允许本地存储；当前改动只保留在本次页面中。';
+    if (!cloudReady) {
+      storageNote.textContent = '浏览器未允许本地存储；当前改动只保留在本次页面中。';
+    }
+  }
+
+  function setSyncNote(message, state = 'idle') {
+    storageNote.textContent = message;
+    storageNote.dataset.syncState = state;
   }
 
   /* ----------------------------- 示例、读取与标准化 ----------------------------- */
@@ -457,6 +575,12 @@
         ? Date.now()
         : null;
 
+    const updatedAt = Number.isFinite(Number(raw.updatedAt))
+      ? Number(raw.updatedAt)
+      : Number.isFinite(Number(raw.clientUpdatedAt))
+        ? Number(raw.clientUpdatedAt)
+        : createdAt;
+
     return {
       id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
       title: title.slice(0, 80),
@@ -465,10 +589,14 @@
       priority,
       tags: normalizeTags(raw.tags),
       dueDate,
+      sortIndex: Number.isFinite(Number(raw.sortIndex)) ? Number(raw.sortIndex) : 0,
       createdAt,
+      updatedAt,
       completedAt,
       archived,
-      archivedAt
+      archivedAt,
+      markdown: typeof raw.markdown === 'string' ? raw.markdown : '',
+      checklist: Array.isArray(raw.checklist) ? raw.checklist : []
     };
   }
 
@@ -1098,6 +1226,7 @@
     if (index === -1) return;
 
     const [removedTask] = tasks.splice(index, 1);
+    markTaskDeleted(taskId);
     persistTasks();
     updateProgress();
 
@@ -1128,6 +1257,8 @@
     }
 
     showToast(`已删除「${removedTask.title}」`, '撤销', () => {
+      unmarkTaskDeleted(taskId);
+      removedTask.updatedAt = Date.now();
       const insertIndex = Math.max(0, Math.min(index, tasks.length));
       tasks.splice(insertIndex, 0, removedTask);
       persistTasks();
@@ -1204,11 +1335,14 @@
     if (index === -1) return;
 
     const [removedTask] = tasks.splice(index, 1);
+    markTaskDeleted(taskId);
     persistTasks();
     renderArchiveList();
     updateProgress();
 
     showToast(`已永久删除「${removedTask.title}」`, '撤销', () => {
+      unmarkTaskDeleted(taskId);
+      removedTask.updatedAt = Date.now();
       const insertIndex = Math.max(0, Math.min(index, tasks.length));
       tasks.splice(insertIndex, 0, removedTask);
       persistTasks();
@@ -1649,13 +1783,14 @@
     });
 
     tasks = nextOrder;
-    persistTasks();
 
     if (prefs.sortMode !== 'manual') {
       prefs.sortMode = 'manual';
       sortSelect.value = 'manual';
       savePrefs();
     }
+
+    persistTasks();
   }
 
   function cleanupDragVisuals() {
@@ -1878,6 +2013,214 @@
     }
   });
 
+  /* ----------------------------- 云端同步与首次迁移 ----------------------------- */
+
+  function tasksAreEquivalent(nextTasks) {
+    if (nextTasks.length !== tasks.length) return false;
+    return nextTasks.every((task, index) => {
+      const current = tasks[index];
+      return current && task.id === current.id && taskSignature(task) === taskSignature(current);
+    });
+  }
+
+  async function applyRemoteTasks(remoteTasks) {
+    remoteApplying = true;
+    const normalized = (remoteTasks || []).map(normalizeTask).filter(Boolean);
+    const same = tasksAreEquivalent(normalized);
+
+    tasks = normalized;
+    rebuildSyncBaseline();
+    writeTasksToLocalStorage();
+
+    if (!same) {
+      sortTasks(prefs.sortMode);
+      render({ initial: true });
+      updateProgress();
+      renderArchiveList();
+    }
+
+    remoteApplying = false;
+    return !same;
+  }
+
+  function scheduleCloudSync(delay = 850) {
+    if (!cloudReady) return;
+    window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(() => {
+      syncWithCloud().catch((error) => {
+        if (error?.message !== 'UNAUTHORIZED') {
+          setSyncNote('同步未完成，将在下次修改时重试。', 'error');
+        }
+      });
+    }, delay);
+  }
+
+  async function syncWithCloud() {
+    if (!cloudReady) return { skipped: true };
+    if (syncInFlight) {
+      syncQueuedAgain = true;
+      return { queued: true };
+    }
+
+    if (dialog.open || archiveDialog.open || syncDialog?.open) {
+      scheduleCloudSync(1200);
+      return { deferred: true };
+    }
+
+    syncInFlight = true;
+    setSyncNote('正在同步到云端…', 'pending');
+
+    try {
+      const liveIds = new Set(tasks.map((task) => task.id));
+      Object.keys(deleteQueue).forEach((id) => {
+        if (liveIds.has(id)) delete deleteQueue[id];
+      });
+
+      const deletedIds = Object.keys(deleteQueue);
+      const response = await window.FlowdayAuth.request('/api/tasks/sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          tasks: tasks.map((task) => ({
+            ...task,
+            sortIndex: Number(task.sortIndex) || 0
+          })),
+          deletedIds
+        })
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data?.error?.message || `同步失败（${response.status}）`);
+      }
+
+      const data = await response.json();
+      deleteQueue = {};
+      saveDeleteQueue();
+
+      await applyRemoteTasks(data.tasks || []);
+      saveSyncState({
+        initialDecision: loadSyncState().initialDecision || 'merge',
+        lastSyncAt: data.serverTime || new Date().toISOString()
+      });
+
+      const time = new Date(data.serverTime || Date.now()).toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      setSyncNote(`云端已同步 · ${time}`, 'synced');
+      return data;
+    } catch (error) {
+      if (error?.message === 'UNAUTHORIZED') {
+        cloudReady = false;
+        throw error;
+      }
+      setSyncNote(`同步失败：${error.message}`, 'error');
+      scheduleCloudSync(15_000);
+      throw error;
+    } finally {
+      syncInFlight = false;
+      if (syncQueuedAgain) {
+        syncQueuedAgain = false;
+        scheduleCloudSync(350);
+      }
+    }
+  }
+
+  const syncDialog = document.querySelector('#syncDialog');
+  const syncMigrationSummary = document.querySelector('#syncMigrationSummary');
+  const syncMergeButton = document.querySelector('#syncMergeButton');
+  const syncReplaceButton = document.querySelector('#syncReplaceButton');
+
+  function openMigrationDialog(localCount, remoteCount) {
+    if (!syncDialog) {
+      cloudReady = true;
+      syncWithCloud().catch(() => {});
+      return;
+    }
+
+    if (syncMigrationSummary) {
+      syncMigrationSummary.textContent =
+        `本机有 ${localCount} 项任务，云端有 ${remoteCount} 项。合并会按任务 ID 和更新时间同步；使用云端会先备份本机数据，再以云端为准。`;
+    }
+
+    if (!syncDialog.open) syncDialog.showModal();
+  }
+
+  async function initializeCloudSync() {
+    if (!window.FlowdayAuth?.getUser()) return;
+
+    setSyncNote('正在连接云端…', 'pending');
+    rebuildSyncBaseline();
+
+    try {
+      const response = await window.FlowdayAuth.request('/api/tasks/sync');
+      if (!response.ok) throw new Error(`读取云端数据失败（${response.status}）`);
+      const data = await response.json();
+      const remoteTasks = data.tasks || [];
+      const state = loadSyncState();
+
+      if (!state.initialDecision) {
+        pendingRemoteTasks = remoteTasks;
+
+        if (tasks.length > 0 || remoteTasks.length > 0) {
+          openMigrationDialog(tasks.length, remoteTasks.length);
+          return;
+        }
+      }
+
+      await applyRemoteTasks(remoteTasks);
+      cloudReady = true;
+      saveSyncState({ initialDecision: state.initialDecision || 'cloud' });
+      setSyncNote('云端数据已加载', 'synced');
+    } catch (error) {
+      if (error?.message === 'UNAUTHORIZED') return;
+      setSyncNote('云端连接失败，当前可继续使用本地缓存。', 'error');
+    }
+  }
+
+  syncMergeButton?.addEventListener('click', async () => {
+    cloudReady = true;
+    saveSyncState({ initialDecision: 'merge', decidedAt: new Date().toISOString() });
+    syncDialog?.close();
+    try {
+      await syncWithCloud();
+      showToast('本机任务已合并到云端');
+    } catch {
+      // 错误状态已显示在同步说明中，后续修改会自动重试。
+    }
+  });
+
+  syncReplaceButton?.addEventListener('click', async () => {
+    const backup = {
+      version: 2,
+      savedAt: new Date().toISOString(),
+      tasks: cloneTasks(tasks)
+    };
+    writeJsonStorage('flowday.backup.pre-cloud.v1', backup);
+
+    await applyRemoteTasks(pendingRemoteTasks || []);
+    pendingRemoteTasks = null;
+    cloudReady = true;
+    saveSyncState({ initialDecision: 'replace', decidedAt: new Date().toISOString() });
+    syncDialog?.close();
+    persistTasks({ skipSync: true });
+    setSyncNote('已切换到云端数据，本机旧数据已备份', 'synced');
+    showToast('已使用云端数据；旧本地数据已备份');
+  });
+
+  syncDialog?.addEventListener('cancel', (event) => {
+    event.preventDefault();
+  });
+
+  window.addEventListener('online', () => {
+    if (cloudReady) scheduleCloudSync(300);
+  });
+
+  window.FlowdayBoard = {
+    syncNow: () => syncWithCloud(),
+    getSyncState: () => ({ cloudReady, syncInFlight, deleteQueueSize: Object.keys(deleteQueue).length })
+  };
+
   let boardInitialized = false;
 
   function initializeFlowdayBoard() {
@@ -1895,9 +2238,11 @@
     }
 
     sortTasks(prefs.sortMode);
+    rebuildSyncBaseline();
     render({ initial: true });
     maybeShowDueReminder();
     window.dispatchEvent(new CustomEvent('flowday:board-ready'));
+    initializeCloudSync().catch(() => {});
   }
 
   window.initializeFlowdayBoard = initializeFlowdayBoard;

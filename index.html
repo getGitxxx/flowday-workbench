@@ -397,6 +397,30 @@
     </div>
   </dialog>
 
+  <dialog class="task-dialog sync-dialog" id="syncDialog" aria-labelledby="syncDialogTitle">
+    <div class="dialog-panel">
+      <div class="dialog-top">
+        <p class="dialog-eyebrow">Cloud Sync</p>
+      </div>
+      <h2 class="dialog-title" id="syncDialogTitle">把今天同步到云端</h2>
+      <p class="sync-summary" id="syncMigrationSummary">正在检查本机与云端任务…</p>
+      <div class="sync-option-grid">
+        <div class="sync-option">
+          <h3>合并并同步</h3>
+          <p>按任务 ID 和更新时间合并。推荐在当前浏览器已有任务时选择。</p>
+        </div>
+        <div class="sync-option">
+          <h3>使用云端数据</h3>
+          <p>先把本机任务备份到浏览器，再以云端任务为准。</p>
+        </div>
+      </div>
+      <div class="dialog-actions sync-actions">
+        <button class="btn btn-quiet" id="syncReplaceButton" type="button">使用云端</button>
+        <button class="btn btn-primary" id="syncMergeButton" type="button">合并并同步</button>
+      </div>
+    </div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden>
     <span class="toast-message" id="toastMessage"></span>
     <button class="undo-button" id="undoDeleteButton" type="button">撤销</button>

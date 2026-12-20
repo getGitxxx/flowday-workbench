@@ -2128,3 +2128,75 @@ body.auth-open {
     animation: none;
   }
 }
+
+/* ---------------------- 云同步与迁移 ---------------------- */
+
+.storage-note {
+  transition: color 180ms ease;
+}
+
+.storage-note[data-sync-state="pending"] {
+  color: #5e6858;
+}
+
+.storage-note[data-sync-state="synced"] {
+  color: #46523b;
+}
+
+.storage-note[data-sync-state="error"] {
+  color: #8c2f24;
+}
+
+.sync-summary {
+  margin: 4px 0 22px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.sync-option-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.sync-option {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.sync-option h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sync-option p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.sync-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .sync-option-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sync-actions {
+    flex-direction: column-reverse;
+  }
+
+  .sync-actions .btn {
+    width: 100%;
+  }
+}
