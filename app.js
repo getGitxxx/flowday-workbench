@@ -1878,17 +1878,32 @@
     }
   });
 
-  buildSegments();
-  renderDate();
-  tasks = loadTasks();
+  let boardInitialized = false;
 
-  if (!storageAvailable) showStorageWarning();
+  function initializeFlowdayBoard() {
+    if (boardInitialized) return;
+    boardInitialized = true;
 
-  if (window.localStorage.getItem(STORAGE_KEY) === null) {
-    persistTasks();
+    buildSegments();
+    renderDate();
+    tasks = loadTasks();
+
+    if (!storageAvailable) showStorageWarning();
+
+    if (window.localStorage.getItem(STORAGE_KEY) === null) {
+      persistTasks();
+    }
+
+    sortTasks(prefs.sortMode);
+    render({ initial: true });
+    maybeShowDueReminder();
+    window.dispatchEvent(new CustomEvent('flowday:board-ready'));
   }
 
-  sortTasks(prefs.sortMode);
-  render({ initial: true });
-  maybeShowDueReminder();
+  window.initializeFlowdayBoard = initializeFlowdayBoard;
+  window.addEventListener('flowday:authenticated', initializeFlowdayBoard, { once: true });
+
+  if (window.FlowdayAuth?.getUser()) {
+    initializeFlowdayBoard();
+  }
 })();

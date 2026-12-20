@@ -21,7 +21,39 @@
     <span class="grain"></span>
   </div>
 
-  <div class="shell">
+  <section class="auth-screen" id="authScreen" hidden aria-labelledby="authTitle">
+    <form class="auth-card glass-panel" id="loginForm">
+      <div class="brand auth-brand" aria-label="Flowday 个人工作台">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Flowday</span>
+      </div>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>PRIVATE WORKSPACE</p>
+      <h1 id="authTitle">回到今天的节奏。</h1>
+      <p class="auth-copy">登录后同步你的任务、研发上下文与工作记录。</p>
+
+      <label class="auth-field" for="loginPassword">访问密码</label>
+      <input
+        id="loginPassword"
+        name="password"
+        type="password"
+        autocomplete="current-password"
+        placeholder="输入密码"
+        required
+        aria-describedby="loginError">
+
+      <p class="auth-error" id="loginError" role="alert" hidden></p>
+
+      <button class="btn btn-primary auth-submit" id="loginSubmit" type="submit">
+        <span>进入工作台</span>
+        <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M4 10h11.5M11 5.5L15.5 10 11 14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <p class="auth-footnote">数据存储于私有 Postgres；会话 Cookie 仅在本机浏览器保留。</p>
+    </form>
+  </section>
+
+  <div class="shell" id="appShell" hidden>
     <header class="hero glass-panel">
       <div class="hero-topline">
         <div class="brand" aria-label="Flowday 个人工作台">
@@ -374,6 +406,7 @@
     <p class="noscript-message">这个工作台需要启用 JavaScript 才能管理任务。</p>
   </noscript>
 
+  <script src="js/auth.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

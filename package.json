@@ -9,6 +9,7 @@
   },
   "scripts": {
     "migrate": "node --env-file-if-exists=.env.local scripts/migrate.js",
+    "auth:bootstrap": "node --env-file-if-exists=.env.local scripts/bootstrap-auth.js",
     "vercel-build": "node scripts/migrate.js",
     "build": "node scripts/migrate.js",
     "test": "node --test tests/"

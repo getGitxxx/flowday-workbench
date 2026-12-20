@@ -9,6 +9,11 @@ node_modules/
 .DS_Store
 .vercel
 .env*
+!.env.example
 
 # Spec Mode 本地过程文件
 .trae/
+
+# 本地引导凭据
+.auth*.json
+.auth*.txt

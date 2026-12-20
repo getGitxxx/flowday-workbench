@@ -11,6 +11,8 @@ node_modules/
 .env
 .env.*
 !.env.example
+.auth*.json
+.auth*.txt
 
 # Git 元数据
 .git/
