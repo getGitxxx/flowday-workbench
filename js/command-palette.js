@@ -120,9 +120,9 @@ function staticCommands(query) {
     { id: 'new-doing', group: '新建', title: '新建进行中任务', keywords: 'doing progress 进行中', run: () => actions.openCreate('doing') },
     { id: 'new-done', group: '新建', title: '新建已完成任务', keywords: 'done completed 已完成', run: () => actions.openCreate('done') },
     { id: 'search', group: '查找', title: `搜索“${query || '任务'}”`, keywords: 'search find 搜索 查找', run: () => actions.focusSearch(query) },
-    { id: 'filter-all', group: '视图', title: '查看全部任务', keywords: 'all view 全部 视图', run: () => actions.setQuickFilter('all') },
-    { id: 'filter-due', group: '视图', title: '查看到期任务', keywords: 'due today 到期 今天', run: () => actions.setQuickFilter('due') },
-    { id: 'filter-high', group: '视图', title: '查看高优先级任务', keywords: 'high priority 高优先级', run: () => actions.setQuickFilter('high') },
+    { id: 'filter-all', group: '视图', title: '查看全部任务', keywords: 'all view 全部 视图', priority: 5, run: () => actions.setQuickFilter('all') },
+    { id: 'filter-due', group: '视图', title: '查看到期任务', keywords: 'due today 到期 今天', priority: 8, run: () => actions.setQuickFilter('due') },
+    { id: 'filter-high', group: '视图', title: '查看高优先级任务', keywords: 'high priority 高优先级', priority: 8, run: () => actions.setQuickFilter('high') },
     { id: 'sort-manual', group: '排序', title: '按手动顺序排序', keywords: 'sort manual order 排序 手动', run: () => actions.setSortMode('manual') },
     { id: 'sort-priority', group: '排序', title: '按优先级排序', keywords: 'sort priority 优先级', run: () => actions.setSortMode('priority') },
     { id: 'sort-due', group: '排序', title: '按截止日期排序', keywords: 'sort due date 截止', run: () => actions.setSortMode('due') },
@@ -206,7 +206,11 @@ function render() {
   const commandItems = staticCommands(commandQuery)
     .map((item) => ({ ...item, score: scoreItem(item, commandQuery) }))
     .filter((item) => item.score >= 0)
-    .sort((a, b) => a.score - b.score)
+    .sort((a, b) =>
+      a.score - b.score ||
+      (b.priority || 0) - (a.priority || 0) ||
+      a.title.localeCompare(b.title, 'zh-CN')
+    )
     .slice(0, query ? 9 : 8);
 
   currentItems = [...createItems, ...searchItems, ...commandItems];
@@ -294,6 +298,12 @@ input.addEventListener('keydown', (event) => {
 
 palette.addEventListener('click', (event) => {
   if (event.target === palette) closePalette();
+});
+
+palette.addEventListener('close', () => {
+  if (!document.querySelector('.task-dialog[open], .archive-dialog[open]')) {
+    document.querySelector('#searchInput')?.focus?.();
+  }
 });
 
 document.addEventListener('keydown', async (event) => {

@@ -596,7 +596,8 @@
       archived,
       archivedAt,
       markdown: typeof raw.markdown === 'string' ? raw.markdown : '',
-      checklist: Array.isArray(raw.checklist) ? raw.checklist : []
+      checklist: Array.isArray(raw.checklist) ? raw.checklist : [],
+      source: raw.source && typeof raw.source === 'object' ? raw.source : null
     };
   }
 

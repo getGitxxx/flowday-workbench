@@ -15,17 +15,18 @@ async function handler(req, res) {
   if (!user) return;
 
   const body = await readJsonBody(req, { limitBytes: 200_000 });
-  const text = [body.text, body.title, body.selection, body.url].filter(Boolean).join('\n').trim();
+  const text = String(body.text || body.title || body.selection || '').trim();
+  const sourceUrl = typeof body.url === 'string' ? body.url.slice(0, 2000) : null;
 
-  if (!text) {
+  if (!text && !sourceUrl) {
     return sendError(res, 400, 'EMPTY_CAPTURE', '捕获内容不能为空。');
   }
 
-  const parsed = parseQuickInput(text);
+  const parsed = parseQuickInput(text || sourceUrl || '');
   const now = Date.now();
   const source = {
     type: body.sourceType || 'api',
-    url: typeof body.url === 'string' ? body.url.slice(0, 2000) : null,
+    url: sourceUrl,
     selection: typeof body.selection === 'string' ? body.selection.slice(0, 5000) : null,
     capturedAt: new Date(now).toISOString(),
     repo: parsed.repo,
@@ -35,8 +36,8 @@ async function handler(req, res) {
 
   const task = {
     id: `cap_${crypto.randomUUID()}`,
-    title: (body.title || parsed.title || text).toString().slice(0, 120),
-    note: [parsed.note, body.url ? `来源：${body.url}` : '', body.selection ? `\n> ${String(body.selection).slice(0, 2000)}` : '']
+    title: (body.title || parsed.title || sourceUrl || '快速捕获').toString().slice(0, 120),
+    note: [parsed.note, sourceUrl ? `来源：${sourceUrl}` : '', body.selection ? `\n> ${String(body.selection).slice(0, 2000)}` : '']
       .filter(Boolean)
       .join('\n')
       .slice(0, 10_000),
