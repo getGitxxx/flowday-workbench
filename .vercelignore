@@ -1,0 +1,16 @@
+# 本地规划、测试产物与非运行时文件
+.trae/
+.screenshots/
+.trae-html-share-packages/
+tests/
+*.log
+
+# 依赖与本地密钥
+node_modules/
+.vercel/
+.env
+.env.*
+!.env.example
+
+# Git 元数据
+.git/

@@ -1,0 +1,19 @@
+{
+  "name": "flowday-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Flowday production-grade personal engineering workbench",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "migrate": "node --env-file-if-exists=.env.local scripts/migrate.js",
+    "vercel-build": "node scripts/migrate.js",
+    "build": "node scripts/migrate.js",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

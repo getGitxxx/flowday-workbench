@@ -9,3 +9,6 @@ node_modules/
 .DS_Store
 .vercel
 .env*
+
+# Spec Mode 本地过程文件
+.trae/
