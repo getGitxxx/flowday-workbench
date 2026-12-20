@@ -335,8 +335,8 @@ export default asyncHandler(async function fullImport(req, res) {
 
     await client.query(
       `INSERT INTO audit_log (user_id, action, entity_type, entity_id, metadata)
-       VALUES ($1,'data.imported','user_data',$1,$2::jsonb)`,
-      [user.id, JSON.stringify({ mode, counts, format: payload.format || 'unknown', version: payload.version || null })]
+       VALUES ($1,'data.imported','user_data',$3,$2::jsonb)`,
+      [user.id, JSON.stringify({ mode, counts, format: payload.format || 'unknown', version: payload.version || null }), user.id]
     );
 
     return counts;
