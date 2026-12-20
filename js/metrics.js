@@ -10,7 +10,7 @@
     { key: 'loggedMinutes', drill: 'time', label: '记录工时', hint: '计时器与手工工时合计', format: (v, d) => d.metrics.loggedTimeLabel },
     { key: 'pullRequests', drill: 'pullRequests', label: '活跃 PR', hint: '周期内更新的 Pull Request', format: (v) => String(v) },
     { key: 'deployments', drill: 'deployments', label: '部署记录', hint: 'Vercel deployment 创建时间', format: (v) => String(v) },
-    { key: 'checksTotal', drill: 'checks', label: 'CI 检查', hint: '完成的 GitHub Checks', format: (v, d) => d.metrics.checkSuccessRate === null ? '0' : `${v} · ${d.metrics.checkSuccessRate}% 成功` },
+    { key: 'checksTotal', drill: 'checks', label: 'CI 检查', hint: (v, d) => d.metrics.checkSuccessRate === null ? '暂无完成的检查' : `${d.metrics.checkSuccessRate}% 成功 · GitHub Checks`, format: (v) => String(v) },
     { key: 'avgCycleHours', drill: 'completed', label: '平均交付周期', hint: '完成时间 - 创建时间（小时）', format: (v) => `${v}h` }
   ];
 
@@ -99,9 +99,12 @@
 
     const labelEvery = Math.ceil(trend.length / 8);
     const labels = trend.map((d, i) => {
-      if (i % labelEvery !== 0 && i !== trend.length - 1) return '';
+      const isTick = i % labelEvery === 0 && i < trend.length - 2;
+      const isLast = i === trend.length - 1;
+      if (!isTick && !isLast) return '';
       const x = pad.left + i * step + step / 2;
-      return `<text x="${x}" y="${height - 10}" text-anchor="middle" class="chart-label">${d.date.slice(5)}</text>`;
+      const anchor = isLast ? 'end' : 'middle';
+      return `<text x="${x}" y="${height - 10}" text-anchor="${anchor}" class="chart-label">${d.date.slice(5)}</text>`;
     }).join('');
 
     return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="每日完成任务柱状图与工时趋势线" class="chart-svg">
@@ -138,7 +141,7 @@
           <button type="button" class="metric-card" data-drill="${card.drill}">
             <span class="metric-label">${card.label}</span>
             <strong>${card.format(metrics[card.key], state.data)}</strong>
-            <small>${card.hint}</small>
+            <small>${typeof card.hint === 'function' ? card.hint(metrics[card.key], state.data) : card.hint}</small>
           </button>`).join('')}
       </section>
       <section class="chart-card card-soft">
