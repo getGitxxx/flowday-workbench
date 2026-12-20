@@ -259,20 +259,28 @@
         body: JSON.stringify({ eventId: event.id, mode, taskId })
       });
 
-      if (resultEl) {
-        resultEl.textContent = mode === 'append' ? '已追加到任务的 Markdown 笔记。' : '已创建并关联任务。';
-        resultEl.dataset.tone = 'success';
+      await window.FlowdayBoard?.syncNow?.();
+      state.status = 'actioned';
+      await loadEvents();
+      setMessage(
+        mode === 'append' ? '已追加到任务的 Markdown 笔记。' : '已创建并关联任务，可在“已处理”中打开。',
+        'success'
+      );
+      await refreshBadge();
+
+      const processedItem = listEl.querySelector(`[data-event-id="${event.id}"]`);
+      const processedResult = processedItem?.querySelector('[data-result]');
+      if (processedResult) {
+        processedResult.hidden = false;
+        processedResult.dataset.tone = 'success';
+        processedResult.textContent = mode === 'append' ? '已追加到任务。' : '已创建任务。';
         const open = document.createElement('button');
         open.type = 'button';
         open.className = 'inbox-action';
         open.textContent = '打开任务';
         open.addEventListener('click', () => openTask(data.taskId));
-        resultEl.append(' ', open);
+        processedResult.append(' ', open);
       }
-
-      await window.FlowdayBoard?.syncNow?.();
-      await loadEvents();
-      await refreshBadge();
     } catch (error) {
       if (resultEl) {
         resultEl.textContent = error.message;
