@@ -27,6 +27,12 @@ import inboxHandler from './routes/inbox/index.js';
 import inboxBatchHandler from './routes/inbox/batch.js';
 import inboxItemHandler from './routes/inbox/item.js';
 import inboxConvertHandler from './routes/inbox/convert.js';
+import timeEntriesHandler from './routes/time-entries/index.js';
+import timeEntryTimerHandler from './routes/time-entries/timer.js';
+import timeEntryItemHandler from './routes/time-entries/item.js';
+import dailyPlanHandler from './routes/daily-plan.js';
+import dailyReportHandler from './routes/reports/daily.js';
+import cronDailyReportHandler from './routes/cron/daily-report.js';
 import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
 import vercelWebhookHandler from './routes/webhooks/vercel.js';
@@ -105,6 +111,18 @@ function resolveRoute(pathname) {
       return inboxItemHandler;
     case '/inbox/convert':
       return inboxConvertHandler;
+    case '/time-entries':
+      return timeEntriesHandler;
+    case '/time-entries/timer':
+      return timeEntryTimerHandler;
+    case '/time-entries/item':
+      return timeEntryItemHandler;
+    case '/daily-plan':
+      return dailyPlanHandler;
+    case '/reports/daily':
+      return dailyReportHandler;
+    case '/cron/daily-report':
+      return cronDailyReportHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':

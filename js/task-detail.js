@@ -368,6 +368,7 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
 
   window.FlowdayTaskDetail = {
     getMarkdown: () => markdownEditor.value,
-    getChecklist: () => items
+    getChecklist: () => items,
+    renderMarkdown
   };
 }
