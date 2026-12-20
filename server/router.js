@@ -39,6 +39,8 @@ import notificationsHandler from './routes/notifications/index.js';
 import recurringHandler from './routes/recurring/index.js';
 import calendarTokensHandler from './routes/calendar/tokens.js';
 import calendarFeedHandler from './routes/calendar/feed.js';
+import metricsHandler from './routes/metrics/index.js';
+import metricsDrillHandler from './routes/metrics/drill.js';
 import cronRemindersHandler from './routes/cron/reminders.js';
 import cronSyncDeliveryHandler from './routes/cron/sync-delivery.js';
 import githubWebhookHandler from './routes/webhooks/github.js';
@@ -144,6 +146,10 @@ function resolveRoute(pathname) {
       return calendarFeedHandler;
     case '/cron/reminders':
       return cronRemindersHandler;
+    case '/metrics':
+      return metricsHandler;
+    case '/metrics/drill':
+      return metricsDrillHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':
