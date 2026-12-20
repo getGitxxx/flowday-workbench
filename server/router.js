@@ -1,0 +1,99 @@
+import { sendError } from '../lib/http.js';
+
+import healthHandler from './routes/health.js';
+import captureHandler from './routes/capture.js';
+import loginHandler from './routes/auth/login.js';
+import logoutHandler from './routes/auth/logout.js';
+import meHandler from './routes/auth/me.js';
+import passwordHandler from './routes/auth/password.js';
+import cronHealthHandler from './routes/cron/health.js';
+import genericWebhookHandler from './routes/webhooks/generic.js';
+import taskSyncHandler from './routes/tasks/sync.js';
+import taskSearchHandler from './routes/tasks/search.js';
+import tokensHandler from './routes/tokens/index.js';
+import tokenItemHandler from './routes/tokens/[id].js';
+import viewsHandler from './routes/views/index.js';
+import viewItemHandler from './routes/views/[id].js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function normalizePath(req) {
+  const slug = req.query?.slug;
+  if (slug) {
+    const segments = Array.isArray(slug) ? slug : [slug];
+    return `/${segments.map((part) => decodeURIComponent(String(part))).join('/')}`;
+  }
+
+  let pathname;
+  try {
+    pathname = new URL(req.url, 'http://localhost').pathname;
+  } catch {
+    pathname = req.url || '/';
+  }
+
+  pathname = pathname.replace(/^\/api(?=\/|$)/, '');
+  if (!pathname.startsWith('/')) pathname = `/${pathname}`;
+  return pathname.replace(/\/{2,}/g, '/');
+}
+
+function resolveRoute(pathname) {
+  switch (pathname) {
+    case '/health':
+      return healthHandler;
+    case '/capture':
+      return captureHandler;
+    case '/auth/login':
+      return loginHandler;
+    case '/auth/logout':
+      return logoutHandler;
+    case '/auth/me':
+      return meHandler;
+    case '/auth/password':
+      return passwordHandler;
+    case '/cron/health':
+      return cronHealthHandler;
+    case '/webhooks/generic':
+      return genericWebhookHandler;
+    case '/tasks/sync':
+      return taskSyncHandler;
+    case '/tasks/search':
+      return taskSearchHandler;
+    case '/tokens':
+      return tokensHandler;
+    case '/views':
+      return viewsHandler;
+    default:
+      break;
+  }
+
+  let match = pathname.match(/^\/tokens\/([^/]+)$/);
+  if (match) return withPathId(tokenItemHandler, match[1]);
+
+  match = pathname.match(/^\/views\/([^/]+)$/);
+  if (match) return withPathId(viewItemHandler, match[1]);
+
+  return null;
+}
+
+function withPathId(handler, id) {
+  return async (req, res) => {
+    req.query = { ...(req.query || {}), id };
+    return handler(req, res);
+  };
+}
+
+export default async function router(req, res) {
+  const pathname = normalizePath(req);
+  const dynamicId = pathname.match(/^\/(?:tokens|views)\/([^/]+)$/)?.[1];
+
+  if (dynamicId && !UUID_RE.test(dynamicId)) {
+    return sendError(res, 400, 'INVALID_ID', '资源 ID 不合法。');
+  }
+
+  const handler = resolveRoute(pathname);
+  if (!handler) {
+    return sendError(res, 404, 'NOT_FOUND', '接口不存在。');
+  }
+
+  return handler(req, res);
+}

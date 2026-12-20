@@ -1,6 +1,6 @@
-import { asyncHandler, sendError, sendJson } from '../../lib/http.js';
-import { requireCronSecret } from '../../lib/auth.js';
-import { query } from '../../lib/db.js';
+import { asyncHandler, sendError, sendJson } from '../../../lib/http.js';
+import { requireCronSecret } from '../../../lib/auth.js';
+import { query } from '../../../lib/db.js';
 
 async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') {

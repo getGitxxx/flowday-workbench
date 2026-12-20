@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
-import { withTransaction } from '../lib/db.js';
-import { requireApiTokenUser } from '../lib/auth.js';
-import { asyncHandler, readJsonBody, sendError, sendJson } from '../lib/http.js';
-import { syncTasks } from '../lib/tasks-repository.js';
-import { parseQuickInput } from '../js/parse-quick-input.js';
+import { withTransaction } from '../../lib/db.js';
+import { requireApiTokenUser } from '../../lib/auth.js';
+import { asyncHandler, readJsonBody, sendError, sendJson } from '../../lib/http.js';
+import { syncTasks } from '../../lib/tasks-repository.js';
+import { parseQuickInput } from '../../js/parse-quick-input.js';
 
 async function handler(req, res) {
   if (req.method !== 'POST') {

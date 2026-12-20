@@ -1,7 +1,7 @@
-import { requireUser } from '../../lib/auth.js';
-import { sendJson, sendError, asyncHandler } from '../../lib/http.js';
-import { query } from '../../lib/db.js';
-import { rowToTask } from '../../lib/tasks-repository.js';
+import { requireUser } from '../../../lib/auth.js';
+import { sendJson, sendError, asyncHandler } from '../../../lib/http.js';
+import { query } from '../../../lib/db.js';
+import { rowToTask } from '../../../lib/tasks-repository.js';
 
 const MAX_LIMIT = 50;
 

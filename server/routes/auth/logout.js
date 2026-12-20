@@ -1,5 +1,5 @@
-import { asyncHandler, sendJson } from '../../lib/http.js';
-import { clearedSessionCookie, revokeSession } from '../../lib/auth.js';
+import { asyncHandler, sendJson } from '../../../lib/http.js';
+import { clearedSessionCookie, revokeSession } from '../../../lib/auth.js';
 
 async function handler(req, res) {
   if (req.method !== 'POST') {

@@ -1,7 +1,7 @@
-import { requireUser } from '../../lib/auth.js';
-import { sendJson, sendError, readJsonBody, asyncHandler } from '../../lib/http.js';
-import { query, withTransaction } from '../../lib/db.js';
-import { normalizeViewConfig, viewRow } from '../../lib/views.js';
+import { requireUser } from '../../../lib/auth.js';
+import { sendJson, sendError, readJsonBody, asyncHandler } from '../../../lib/http.js';
+import { query, withTransaction } from '../../../lib/db.js';
+import { normalizeViewConfig, viewRow } from '../../../lib/views.js';
 
 export default asyncHandler(async function viewsCollection(req, res) {
   const user = await requireUser(req, res);

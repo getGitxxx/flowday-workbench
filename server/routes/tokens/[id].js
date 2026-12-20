@@ -1,6 +1,6 @@
-import { query } from '../../lib/db.js';
-import { requireUser } from '../../lib/auth.js';
-import { asyncHandler, sendJson } from '../../lib/http.js';
+import { query } from '../../../lib/db.js';
+import { requireUser } from '../../../lib/auth.js';
+import { asyncHandler, sendJson } from '../../../lib/http.js';
 
 async function handler(req, res) {
   const user = await requireUser(req, res);

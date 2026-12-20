@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { query } from '../../lib/db.js';
-import { hashToken, requireUser } from '../../lib/auth.js';
-import { asyncHandler, readJsonBody, sendJson } from '../../lib/http.js';
+import { query } from '../../../lib/db.js';
+import { hashToken, requireUser } from '../../../lib/auth.js';
+import { asyncHandler, readJsonBody, sendJson } from '../../../lib/http.js';
 
 async function handler(req, res) {
   const user = await requireUser(req, res);

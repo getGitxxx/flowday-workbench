@@ -1,12 +1,12 @@
-import { query } from '../../lib/db.js';
-import { asyncHandler, readJsonBody, sendError, sendJson } from '../../lib/http.js';
+import { query } from '../../../lib/db.js';
+import { asyncHandler, readJsonBody, sendError, sendJson } from '../../../lib/http.js';
 import {
   createSession,
   isLoginRateLimited,
   recordLoginAttempt,
   sessionCookie,
   verifyPassword
-} from '../../lib/auth.js';
+} from '../../../lib/auth.js';
 
 const DUMMY_HASH = 'scrypt$16384$8$1$00000000000000000000000000000000$00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000';
 

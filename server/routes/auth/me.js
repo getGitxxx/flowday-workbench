@@ -1,5 +1,5 @@
-import { asyncHandler, sendJson } from '../../lib/http.js';
-import { getSessionUser } from '../../lib/auth.js';
+import { asyncHandler, sendJson } from '../../../lib/http.js';
+import { getSessionUser } from '../../../lib/auth.js';
 
 async function handler(req, res) {
   if (req.method !== 'GET') {

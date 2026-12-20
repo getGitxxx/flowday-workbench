@@ -1,5 +1,5 @@
-import { checkDatabase } from '../lib/db.js';
-import { sendJson, sendError } from '../lib/http.js';
+import { checkDatabase } from '../../lib/db.js';
+import { sendJson, sendError } from '../../lib/http.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
