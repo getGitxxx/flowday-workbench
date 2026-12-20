@@ -35,10 +35,10 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
 
     <div class="detail-panel" data-detail-panel="checklist" hidden>
       <ul class="checklist-editor" id="checklistEditor" aria-label="检查清单项"></ul>
-      <form class="checklist-add" id="checklistAddForm">
+      <div class="checklist-add" id="checklistAddForm">
         <input id="checklistNewInput" type="text" maxlength="180" placeholder="添加检查项，例如：验证生产环境回滚路径" autocomplete="off">
-        <button type="submit">添加</button>
-      </form>
+        <button type="button" id="checklistAddButton">添加</button>
+      </div>
     </div>
   `;
 
@@ -49,6 +49,7 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
   const previewToggle = extras.querySelector('#markdownPreviewToggle');
   const checklistEditor = extras.querySelector('#checklistEditor');
   const checklistForm = extras.querySelector('#checklistAddForm');
+  const checklistAddButton = extras.querySelector('#checklistAddButton');
   const checklistNewInput = extras.querySelector('#checklistNewInput');
   const checklistCount = extras.querySelector('#checklistCount');
   const templateSelect = extras.querySelector('#templateSelect');
@@ -289,8 +290,7 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
   previewToggle.addEventListener('click', () => setPreview(!previewing));
   markdownEditor.addEventListener('input', syncHidden);
 
-  checklistForm.addEventListener('submit', (event) => {
-    event.preventDefault();
+  const addChecklistItem = () => {
     const text = checklistNewInput.value.trim();
     if (!text) return;
     items.push({ id: createItemId(), text, done: false });
@@ -298,6 +298,16 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
     renderChecklist(items[items.length - 1].id);
     updateCount();
     syncHidden();
+    checklistNewInput.focus();
+  };
+
+  checklistAddButton.addEventListener('click', addChecklistItem);
+  checklistNewInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      addChecklistItem();
+    }
   });
 
   templateSelect.addEventListener('change', () => {
