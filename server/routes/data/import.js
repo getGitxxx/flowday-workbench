@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { requireUser } from '../../../lib/auth.js';
 import { sendJson, sendError, readJsonBody, asyncHandler } from '../../../lib/http.js';
 import { withTransaction, query } from '../../../lib/db.js';
@@ -12,6 +13,19 @@ function asArray(value) {
 function dateOrNow(value) {
   const date = value ? new Date(value) : new Date();
   return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
+function deterministicHash(userId, namespace, value) {
+  return crypto.createHash('sha256').update(`${userId}:${namespace}:${value}`).digest('hex');
+}
+
+function mapTaskId(userId, oldId) {
+  return `imp_${deterministicHash(userId, 'task', oldId).slice(0, 32)}`;
+}
+
+function mapUuid(userId, namespace, oldId) {
+  const hex = deterministicHash(userId, namespace, String(oldId || crypto.randomUUID()));
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 export default asyncHandler(async function fullImport(req, res) {
@@ -56,6 +70,13 @@ export default asyncHandler(async function fullImport(req, res) {
     normalizedTasks.push(task);
   }
 
+  const taskIdMap = new Map();
+  for (const task of normalizedTasks) {
+    const newId = mapTaskId(user.id, task.id);
+    taskIdMap.set(task.id, newId);
+    task.id = newId;
+  }
+
   const timeEntries = asArray(payload.timeEntries);
   const views = asArray(payload.savedViews);
   const plans = asArray(payload.dailyPlans);
@@ -65,6 +86,27 @@ export default asyncHandler(async function fullImport(req, res) {
   const attachments = asArray(payload.attachments);
   const inboxEvents = asArray(payload.inboxEvents);
   const metrics = asArray(payload.metricSnapshots);
+
+  const externalObjectMap = new Map();
+  for (const object of externalObjects) {
+    if (object.id) externalObjectMap.set(object.id, mapUuid(user.id, 'external_object', object.id));
+  }
+  const viewIdMap = new Map();
+  for (const view of views) {
+    if (view.id) viewIdMap.set(view.id, mapUuid(user.id, 'saved_view', view.id));
+  }
+  const attachmentIdMap = new Map();
+  for (const attachment of attachments) {
+    if (attachment.id) attachmentIdMap.set(attachment.id, mapUuid(user.id, 'attachment', attachment.id));
+  }
+  const timeEntryIdMap = new Map();
+  for (const entry of timeEntries) {
+    if (entry.id) timeEntryIdMap.set(entry.id, mapUuid(user.id, 'time_entry', entry.id));
+  }
+  const inboxIdMap = new Map();
+  for (const event of inboxEvents) {
+    if (event.id) inboxIdMap.set(event.id, mapUuid(user.id, 'inbox_event', event.id));
+  }
 
   for (const [index, entry] of timeEntries.entries()) {
     if (!entry.id || !taskIds.has(entry.task_id)) {
@@ -91,7 +133,7 @@ export default asyncHandler(async function fullImport(req, res) {
   const result = await withTransaction(async (client) => {
     const counts = {
       tasks: 0, timeEntries: 0, views: 0, plans: 0, reports: 0,
-      externalObjects: 0, links: 0, attachments: 0, inboxEvents: 0, metrics: 0
+      externalObjects: 0, links: 0, attachments: 0, inboxEvents: 0, metrics: 0, taskEvents: 0
     };
 
     if (mode === 'replace') {
@@ -110,6 +152,7 @@ export default asyncHandler(async function fullImport(req, res) {
 
     for (const object of externalObjects) {
       if (!object.id || !UUID_RE.test(object.id)) continue;
+      const newObjectId = externalObjectMap.get(object.id);
       await client.query(
         `INSERT INTO external_objects (
            id,user_id,provider,object_type,repo_full_name,external_id,number,title,state,url,
@@ -120,7 +163,7 @@ export default asyncHandler(async function fullImport(req, res) {
            payload=EXCLUDED.payload,external_updated_at=EXCLUDED.external_updated_at,
            last_synced_at=EXCLUDED.last_synced_at`,
         [
-          object.id, user.id, object.provider || 'github', object.object_type || 'issue',
+          newObjectId, user.id, object.provider || 'github', object.object_type || 'issue',
           object.repo_full_name || null, String(object.external_id || object.id), object.number || null,
           object.title || '', object.state || 'unknown', object.url || null, object.commit_sha || null,
           JSON.stringify(object.payload || {}), dateOrNow(object.external_updated_at),
@@ -131,17 +174,37 @@ export default asyncHandler(async function fullImport(req, res) {
     }
 
     for (const link of links) {
+      const mappedTaskId = taskIdMap.get(link.task_id);
+      const mappedObjectId = externalObjectMap.get(link.external_object_id);
+      if (!mappedTaskId || !mappedObjectId) continue;
       await client.query(
         `INSERT INTO task_external_links (task_id, external_object_id, relation, created_at)
          VALUES ($1,$2,$3,$4)
          ON CONFLICT (task_id, external_object_id, relation) DO NOTHING`,
-        [link.task_id, link.external_object_id, link.relation || 'related', dateOrNow(link.created_at)]
+        [mappedTaskId, mappedObjectId, link.relation || 'related', dateOrNow(link.created_at)]
       );
       counts.links += 1;
     }
 
+    for (const event of asArray(payload.taskEvents)) {
+      const mappedTaskId = taskIdMap.get(event.task_id);
+      if (!mappedTaskId || !event.event_type) continue;
+      await client.query(
+        `INSERT INTO task_events (task_id, user_id, event_type, payload, created_at)
+         VALUES ($1,$2,$3,$4::jsonb,$5)`,
+        [
+          mappedTaskId, user.id, String(event.event_type).slice(0, 100),
+          JSON.stringify(event.payload || {}), dateOrNow(event.created_at)
+        ]
+      );
+      counts.taskEvents += 1;
+    }
+
     for (const entry of timeEntries) {
       if (!UUID_RE.test(entry.id)) continue;
+      const mappedEntryId = timeEntryIdMap.get(entry.id);
+      const mappedTaskId = taskIdMap.get(entry.task_id);
+      if (!mappedEntryId || !mappedTaskId) continue;
       await client.query(
         `INSERT INTO time_entries
            (id,task_id,user_id,started_at,ended_at,duration_minutes,note,source,created_at,updated_at)
@@ -150,7 +213,7 @@ export default asyncHandler(async function fullImport(req, res) {
            task_id=EXCLUDED.task_id, started_at=EXCLUDED.started_at, ended_at=EXCLUDED.ended_at,
            duration_minutes=EXCLUDED.duration_minutes, note=EXCLUDED.note, source=EXCLUDED.source`,
         [
-          entry.id, entry.task_id, user.id, dateOrNow(entry.started_at),
+          mappedEntryId, mappedTaskId, user.id, dateOrNow(entry.started_at),
           entry.ended_at ? dateOrNow(entry.ended_at) : null,
           Math.round(Number(entry.duration_minutes) || 0),
           String(entry.note || ''), ['manual', 'timer'].includes(entry.source) ? entry.source : 'manual',
@@ -161,12 +224,14 @@ export default asyncHandler(async function fullImport(req, res) {
     }
 
     for (const view of views) {
+      const mappedViewId = viewIdMap.get(view.id);
+      if (!mappedViewId) continue;
       await client.query(
         `INSERT INTO saved_views (id,user_id,name,config,is_default,sort_index,created_at,updated_at)
          VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)
          ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,config=EXCLUDED.config,sort_index=EXCLUDED.sort_index`,
         [
-          view.id, user.id, String(view.name || '导入视图').slice(0, 100),
+          mappedViewId, user.id, String(view.name || '导入视图').slice(0, 100),
           JSON.stringify(view.config || {}), Boolean(view.is_default),
           Number(view.sort_index) || 0, dateOrNow(view.created_at), new Date()
         ]
@@ -184,7 +249,8 @@ export default asyncHandler(async function fullImport(req, res) {
            tomorrow=EXCLUDED.tomorrow,notes=EXCLUDED.notes`,
         [
           user.id, String(plan.plan_date).slice(0, 10),
-          JSON.stringify(asArray(plan.focus_task_ids)), String(plan.blocked || ''),
+          JSON.stringify(asArray(plan.focus_task_ids).map((id) => taskIdMap.get(id)).filter(Boolean)),
+          String(plan.blocked || ''),
           String(plan.tomorrow || ''), String(plan.notes || ''),
           dateOrNow(plan.created_at), new Date()
         ]
@@ -209,14 +275,16 @@ export default asyncHandler(async function fullImport(req, res) {
     }
 
     for (const attachment of attachments) {
-      if (!attachment.id || !UUID_RE.test(attachment.id) || !taskIds.has(attachment.task_id)) continue;
+      const mappedAttachmentId = attachmentIdMap.get(attachment.id);
+      const mappedTaskId = taskIdMap.get(attachment.task_id);
+      if (!mappedAttachmentId || !mappedTaskId) continue;
       await client.query(
         `INSERT INTO attachments
            (id,task_id,user_id,filename,mime_type,size_bytes,storage_provider,pathname,url,created_at,deleted_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET deleted_at=EXCLUDED.deleted_at`,
         [
-          attachment.id, attachment.task_id, user.id, String(attachment.filename || 'file'),
+          mappedAttachmentId, mappedTaskId, user.id, String(attachment.filename || 'file'),
           String(attachment.mime_type || 'application/octet-stream'), Number(attachment.size_bytes) || 0,
           attachment.storage_provider || 'vercel_blob', attachment.pathname || null,
           attachment.url || null, dateOrNow(attachment.created_at),
@@ -228,6 +296,9 @@ export default asyncHandler(async function fullImport(req, res) {
 
     for (const event of inboxEvents) {
       if (!event.fingerprint || !event.source || !event.title) continue;
+      const mappedInboxId = inboxIdMap.get(event.id) || mapUuid(user.id, 'inbox_event', event.fingerprint);
+      const mappedObjectId = externalObjectMap.get(event.external_object_id) || null;
+      const mappedTaskId = taskIdMap.get(event.task_id) || null;
       await client.query(
         `INSERT INTO inbox_events
            (id,user_id,fingerprint,source,event_type,severity,title,summary,url,repo_full_name,
@@ -235,11 +306,10 @@ export default asyncHandler(async function fullImport(req, res) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18)
          ON CONFLICT (fingerprint) DO NOTHING`,
         [
-          UUID_RE.test(event.id) ? event.id : undefined, user.id, event.fingerprint,
+          mappedInboxId, user.id, `import:${user.id}:${event.fingerprint}`,
           event.source, event.event_type || 'event', event.severity || 'info', event.title,
           event.summary || '', event.url || null, event.repo_full_name || null,
-          event.external_object_id && UUID_RE.test(event.external_object_id) ? event.external_object_id : null,
-          event.task_id && taskIds.has(event.task_id) ? event.task_id : null,
+          mappedObjectId, mappedTaskId,
           Number(event.occurrence_count) || 1, event.status || 'unread',
           JSON.stringify(event.payload || {}), dateOrNow(event.first_seen_at),
           dateOrNow(event.last_seen_at), event.resolved_at ? dateOrNow(event.resolved_at) : null
