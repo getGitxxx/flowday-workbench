@@ -196,6 +196,49 @@
       </div>
     </section>
 
+    <div class="view-bar" aria-label="保存视图与批量操作">
+      <div class="saved-views" id="savedViewsBar">
+        <span class="view-bar-label">保存视图</span>
+        <span class="saved-view-empty" id="savedViewsEmpty">当前筛选可保存</span>
+      </div>
+      <div class="view-bar-actions">
+        <button class="view-bar-button" id="saveViewButton" type="button">保存当前视图</button>
+        <button class="view-bar-button" id="bulkModeButton" type="button" aria-pressed="false">批量选择</button>
+      </div>
+    </div>
+
+    <div class="bulk-bar" id="bulkBar" hidden aria-label="批量任务操作">
+      <div class="bulk-count"><strong id="bulkSelectedCount">0</strong><span>项已选</span></div>
+      <div class="bulk-controls">
+        <div class="bulk-button-group" role="group" aria-label="批量修改状态">
+          <button type="button" data-bulk-status="todo">待办</button>
+          <button type="button" data-bulk-status="doing">进行中</button>
+          <button type="button" data-bulk-status="done">完成</button>
+        </div>
+        <label class="bulk-field">
+          <span>优先级</span>
+          <select id="bulkPriority">
+            <option value="">不变</option>
+            <option value="low">低</option>
+            <option value="normal">中</option>
+            <option value="high">高</option>
+          </select>
+        </label>
+        <label class="bulk-field">
+          <span>截止</span>
+          <input id="bulkDueDate" type="date">
+        </label>
+        <label class="bulk-field bulk-tag-field">
+          <span>加标签</span>
+          <input id="bulkTags" type="text" placeholder="#标签" autocomplete="off">
+        </label>
+        <button class="bulk-action" id="bulkApplyButton" type="button">应用</button>
+        <button class="bulk-quiet" id="bulkArchiveButton" type="button">归档</button>
+        <button class="bulk-quiet" id="bulkClearButton" type="button">清除选择</button>
+        <button class="bulk-quiet" id="bulkExitButton" type="button">退出</button>
+      </div>
+    </div>
+
     <input class="visually-hidden" id="importFileInput" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true">
 
     <main class="board" id="board" aria-label="今日任务看板">

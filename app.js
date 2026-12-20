@@ -63,6 +63,16 @@
   const dataMenu = document.querySelector('#dataMenu');
   const importFileInput = document.querySelector('#importFileInput');
 
+  const savedViewsBar = document.querySelector('#savedViewsBar');
+  const savedViewsEmpty = document.querySelector('#savedViewsEmpty');
+  const saveViewButton = document.querySelector('#saveViewButton');
+  const bulkModeButton = document.querySelector('#bulkModeButton');
+  const bulkBar = document.querySelector('#bulkBar');
+  const bulkSelectedCount = document.querySelector('#bulkSelectedCount');
+  const bulkPriority = document.querySelector('#bulkPriority');
+  const bulkDueDate = document.querySelector('#bulkDueDate');
+  const bulkTags = document.querySelector('#bulkTags');
+
   const dialog = document.querySelector('#taskDialog');
   const taskForm = document.querySelector('#taskForm');
   const titleInput = document.querySelector('#taskTitle');
@@ -143,6 +153,9 @@
   };
 
   let prefs = loadPrefs();
+  let bulkMode = false;
+  const selectedTaskIds = new Set();
+  let savedViews = [];
 
   /* ----------------------------- 基础工具 ----------------------------- */
 
@@ -645,10 +658,20 @@
     const query = filters.query.trim().toLowerCase();
     if (!query) return true;
 
+    const checklistText = Array.isArray(task.checklist)
+      ? task.checklist.map((item) => (typeof item === 'string' ? item : item?.text || '')).join(' ')
+      : '';
+    const sourceText = task.source
+      ? [task.source.repo, task.source.prNumber ? `pr ${task.source.prNumber}` : '', task.source.url]
+        .filter(Boolean).join(' ')
+      : '';
     const haystack = [
       task.title,
       task.note,
+      task.markdown,
+      checklistText,
       task.tags.join(' '),
+      sourceText,
       STATUS_LABELS[task.status],
       PRIORITY_LABELS[task.priority]
     ].join(' ').toLowerCase();
@@ -658,6 +681,74 @@
 
   function isFiltering() {
     return Boolean(filters.query.trim()) || filters.quick !== 'all';
+  }
+
+  function readUrlState() {
+    const params = new URLSearchParams(window.location.search);
+    const query = params.get('q') || '';
+    const quick = params.get('filter');
+    const sort = params.get('sort');
+
+    if (query) {
+      filters.query = query;
+      if (searchInput) {
+        searchInput.value = query;
+        clearSearchButton.hidden = false;
+      }
+    }
+
+    if (quick && ['all', 'due', 'high'].includes(quick)) {
+      filters.quick = quick;
+      filterButtons.forEach((button) => {
+        const active = button.dataset.filter === quick;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    if (sort && ['manual', 'priority', 'due', 'created'].includes(sort)) {
+      prefs.sortMode = sort;
+      if (sortSelect) sortSelect.value = sort;
+    }
+  }
+
+  function writeUrlState({ replace = true } = {}) {
+    const params = new URLSearchParams(window.location.search);
+
+    if (filters.query.trim()) params.set('q', filters.query.trim());
+    else params.delete('q');
+
+    if (filters.quick !== 'all') params.set('filter', filters.quick);
+    else params.delete('filter');
+
+    if (prefs.sortMode && prefs.sortMode !== 'manual') params.set('sort', prefs.sortMode);
+    else params.delete('sort');
+
+    const queryString = params.toString();
+    const nextUrl = `${window.location.pathname}${queryString ? `?${queryString}` : ''}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+    if (nextUrl !== currentUrl) {
+      window.history[replace ? 'replaceState' : 'pushState'](null, '', nextUrl);
+    }
+  }
+
+  function applyViewConfig(config = {}) {
+    filters.query = typeof config.query === 'string' ? config.query : '';
+    filters.quick = ['all', 'due', 'high'].includes(config.quick) ? config.quick : 'all';
+
+    if (['manual', 'priority', 'due', 'created'].includes(config.sort)) {
+      prefs.sortMode = config.sort;
+      sortSelect.value = config.sort;
+      savePrefs();
+      sortTasks(prefs.sortMode);
+    }
+
+    searchInput.value = filters.query;
+    clearSearchButton.hidden = !filters.query;
+    setQuickFilter(filters.quick);
+    writeUrlState();
+    render();
   }
 
   function compareByPriority(a, b) {
@@ -708,6 +799,7 @@
     });
 
     applyFiltersToDom();
+    writeUrlState();
   }
 
   /* ----------------------------- 任务卡片渲染 ----------------------------- */
@@ -737,6 +829,8 @@
     card.dataset.status = task.status;
     card.dataset.priority = task.priority;
     card.tabIndex = 0;
+    card.classList.toggle('is-selected', selectedTaskIds.has(task.id));
+    if (bulkMode) card.classList.add('is-bulk-selectable');
     card.setAttribute('role', 'group');
     card.setAttribute(
       'aria-label',
@@ -744,6 +838,21 @@
     );
 
     const top = createElement('div', 'card-top');
+
+    if (bulkMode) {
+      const selectLabel = createElement('label', 'card-select');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selectedTaskIds.has(task.id);
+      checkbox.setAttribute('aria-label', `选择任务：${task.title}`);
+      checkbox.addEventListener('click', (event) => event.stopPropagation());
+      checkbox.addEventListener('change', () => {
+        toggleTaskSelection(task.id, checkbox.checked);
+      });
+      selectLabel.append(checkbox);
+      top.append(selectLabel);
+    }
+
     top.append(createElement('span', 'card-index', pad(index + 1)));
 
     const actions = createElement('div', 'card-actions');
@@ -802,11 +911,17 @@
     footer.append(meta, handle);
     card.append(footer);
 
+    card.addEventListener('click', (event) => {
+      if (bulkMode && !event.target.closest('button, a, input, textarea, select, label')) {
+        toggleTaskSelection(task.id);
+      }
+    });
     card.addEventListener('pointerdown', (event) => handleCardPointerDown(event, card));
     card.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.target.closest('button')) {
+      if (event.key === 'Enter' && !event.target.closest('button, input, label')) {
         event.preventDefault();
-        openEditDialog(task.id);
+        if (bulkMode) toggleTaskSelection(task.id);
+        else openEditDialog(task.id);
       }
     });
     card.addEventListener('dblclick', (event) => {
@@ -831,6 +946,7 @@
 
     applyFiltersToDom();
     updateProgress();
+    updateBulkBar();
 
     if (initial) {
       const cards = Array.from(board.querySelectorAll('.task-card:not(.is-filtered-out)'));
@@ -1907,6 +2023,7 @@
     filters.query = searchInput.value;
     clearSearchButton.hidden = searchInput.value.length === 0;
     applyFiltersToDom();
+    writeUrlState();
   });
 
   clearSearchButton.addEventListener('click', () => {
@@ -1914,6 +2031,7 @@
     filters.query = '';
     clearSearchButton.hidden = true;
     applyFiltersToDom();
+    writeUrlState();
     searchInput.focus();
   });
 
@@ -1927,6 +2045,7 @@
     savePrefs();
     sortTasks(prefs.sortMode);
     render();
+    writeUrlState();
   });
 
   dataMenuButton.addEventListener('click', (event) => {
@@ -2014,6 +2133,56 @@
       dataMenu.hidden
     ) {
       hideToast();
+    }
+
+    const anyDialogOpen = document.querySelector('dialog[open]');
+    const activeOutsideCards = document.activeElement !== document.body &&
+      !document.activeElement?.closest?.('.task-card');
+
+    if (
+      typing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      anyDialogOpen ||
+      activeOutsideCards
+    ) {
+      return;
+    }
+
+    const visibleCards = () => Array.from(document.querySelectorAll('.task-card'))
+      .filter((card) => !card.classList.contains('is-filtered-out'));
+
+    if (event.key === 'j' || event.key === 'k') {
+      event.preventDefault();
+      const cards = visibleCards();
+      if (!cards.length) return;
+      const currentIndex = cards.findIndex((card) => card === document.activeElement);
+      const nextIndex = event.key === 'j'
+        ? Math.min(cards.length - 1, currentIndex + 1)
+        : Math.max(0, currentIndex <= 0 ? 0 : currentIndex - 1);
+      cards[nextIndex]?.focus();
+      return;
+    }
+
+    const focusedCard = document.activeElement?.closest?.('.task-card');
+    if (!focusedCard) return;
+    const taskId = focusedCard.dataset.id;
+
+    if (event.key === 'e') {
+      event.preventDefault();
+      openEditDialog(taskId);
+    }
+
+    if (event.key === 'x') {
+      event.preventDefault();
+      toggleTaskSelection(taskId);
+    }
+
+    if (['1', '2', '3'].includes(event.key)) {
+      event.preventDefault();
+      const status = STATUSES[Number(event.key) - 1];
+      if (status) moveTaskToStatus(taskId, status);
     }
   });
 
@@ -2268,6 +2437,284 @@
     return task;
   }
 
+  /* ----------------------------- 批量选择与操作 ----------------------------- */
+
+  function updateBulkBar() {
+    if (!bulkBar) return;
+    if (!bulkMode) {
+      bulkBar.hidden = true;
+      bulkModeButton?.classList.remove('is-active');
+      bulkModeButton?.setAttribute('aria-pressed', 'false');
+      return;
+    }
+
+    bulkBar.hidden = false;
+    if (bulkSelectedCount) bulkSelectedCount.textContent = String(selectedTaskIds.size);
+    bulkModeButton?.classList.add('is-active');
+    bulkModeButton?.setAttribute('aria-pressed', 'true');
+
+    document.querySelectorAll('.task-card').forEach((card) => {
+      const checked = selectedTaskIds.has(card.dataset.id);
+      card.classList.toggle('is-selected', checked);
+      card.classList.toggle('is-bulk-selectable', true);
+      const checkbox = card.querySelector('.card-select input');
+      if (checkbox && checkbox.checked !== checked) checkbox.checked = checked;
+    });
+  }
+
+  function setBulkMode(enabled) {
+    bulkMode = Boolean(enabled);
+    if (!bulkMode) selectedTaskIds.clear();
+    document.body.classList.toggle('bulk-mode', bulkMode);
+    updateBulkBar();
+    render();
+  }
+
+  function toggleTaskSelection(taskId, forced) {
+    if (!taskId) return;
+    const shouldSelect = typeof forced === 'boolean' ? forced : !selectedTaskIds.has(taskId);
+
+    if (shouldSelect) {
+      selectedTaskIds.add(taskId);
+      if (!bulkMode) {
+        bulkMode = true;
+        document.body.classList.add('bulk-mode');
+        render();
+        return;
+      }
+    } else {
+      selectedTaskIds.delete(taskId);
+    }
+
+    updateBulkBar();
+  }
+
+  function selectedTasks() {
+    return Array.from(selectedTaskIds)
+      .map(findTask)
+      .filter((task) => task && !task.deletedAt && !task.archived);
+  }
+
+  function parseBulkTags(value) {
+    return [...new Set(
+      String(value || '')
+        .split(/[\s,#，]+/)
+        .map((tag) => tag.trim().replace(/^#/, '').slice(0, 30))
+        .filter(Boolean)
+    )];
+  }
+
+  function applyBulkChanges(changes) {
+    const targets = selectedTasks();
+    if (!targets.length) {
+      showToast('请先选择任务');
+      return;
+    }
+
+    const now = Date.now();
+    targets.forEach((task) => {
+      if (changes.status && STATUSES.includes(changes.status)) {
+        task.status = changes.status;
+        task.completedAt = changes.status === 'done' ? now : null;
+      }
+
+      if (changes.priority && ['low', 'normal', 'high'].includes(changes.priority)) {
+        task.priority = changes.priority;
+      }
+
+      if (Object.prototype.hasOwnProperty.call(changes, 'dueDate')) {
+        task.dueDate = changes.dueDate;
+      }
+
+      if (Array.isArray(changes.addTags) && changes.addTags.length) {
+        task.tags = [...new Set([...(task.tags || []), ...changes.addTags])].slice(0, 30);
+      }
+
+      if (changes.archived === true) {
+        task.archived = true;
+        task.archivedAt = now;
+      }
+
+      task.updatedAt = now;
+    });
+
+    persistTasks();
+    sortTasks(prefs.sortMode);
+    render();
+    renderArchiveList();
+    showToast(`已更新 ${targets.length} 项任务`, '完成', () => setBulkMode(false), 4200);
+
+    if (changes.archived) {
+      selectedTaskIds.clear();
+      updateBulkBar();
+    }
+  }
+
+  bulkModeButton?.addEventListener('click', () => setBulkMode(!bulkMode));
+  document.querySelector('#bulkExitButton')?.addEventListener('click', () => setBulkMode(false));
+  document.querySelector('#bulkClearButton')?.addEventListener('click', () => {
+    selectedTaskIds.clear();
+    updateBulkBar();
+  });
+  document.querySelectorAll('[data-bulk-status]').forEach((button) => {
+    button.addEventListener('click', () => applyBulkChanges({ status: button.dataset.bulkStatus }));
+  });
+  document.querySelector('#bulkApplyButton')?.addEventListener('click', () => {
+    applyBulkChanges({
+      priority: bulkPriority?.value || undefined,
+      dueDate: bulkDueDate?.value || undefined,
+      addTags: parseBulkTags(bulkTags?.value)
+    });
+    if (bulkTags) bulkTags.value = '';
+  });
+  document.querySelector('#bulkArchiveButton')?.addEventListener('click', () => {
+    applyBulkChanges({ archived: true });
+  });
+
+  /* ----------------------------- 云端保存视图 ----------------------------- */
+
+  function currentViewConfig() {
+    return {
+      query: filters.query.trim(),
+      quick: filters.quick,
+      sort: prefs.sortMode
+    };
+  }
+
+  function viewConfigMatches(view) {
+    const current = currentViewConfig();
+    const config = view.config || {};
+    return current.query === (config.query || '') &&
+      current.quick === (config.quick || 'all') &&
+      current.sort === (config.sort || 'manual');
+  }
+
+  function renderSavedViews() {
+    if (!savedViewsBar) return;
+    savedViewsBar.querySelectorAll('.saved-view-chip').forEach((node) => node.remove());
+    if (savedViewsEmpty) savedViewsEmpty.hidden = savedViews.length > 0;
+
+    savedViews.forEach((view) => {
+      const chip = createElement('span', `saved-view-chip${viewConfigMatches(view) ? ' is-active' : ''}`);
+      const applyButton = createElement('button', 'saved-view-apply', view.name);
+      applyButton.type = 'button';
+      applyButton.title = `应用视图：${view.name}`;
+      applyButton.addEventListener('click', () => applyViewConfig(view.config || {}));
+
+      const deleteButton = createElement('button', 'saved-view-delete', '×');
+      deleteButton.type = 'button';
+      deleteButton.setAttribute('aria-label', `删除视图：${view.name}`);
+      deleteButton.addEventListener('click', async () => {
+        if (!window.confirm(`删除保存的视图“${view.name}”？`)) return;
+        const response = await window.FlowdayAuth.request(`/api/views/${view.id}`, { method: 'DELETE' });
+        if (response.ok) {
+          savedViews = savedViews.filter((item) => item.id !== view.id);
+          renderSavedViews();
+          showToast('视图已删除');
+        }
+      });
+
+      chip.append(applyButton, deleteButton);
+      savedViewsBar.append(chip);
+    });
+  }
+
+  async function loadSavedViews() {
+    try {
+      const response = await window.FlowdayAuth.request('/api/views');
+      if (!response.ok) throw new Error('VIEWS_LOAD_FAILED');
+      const data = await response.json();
+      savedViews = Array.isArray(data.views) ? data.views : [];
+      renderSavedViews();
+    } catch {
+      if (savedViewsEmpty) savedViewsEmpty.textContent = '视图暂不可用';
+    }
+  }
+
+  function askViewName(suggested = '') {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+        if (dialog.open) dialog.close();
+      };
+      const dialog = document.createElement('dialog');
+      dialog.className = 'task-dialog view-name-dialog';
+      dialog.innerHTML = `
+        <form class="dialog-panel view-name-panel" method="dialog">
+          <div class="dialog-top">
+            <p class="dialog-eyebrow">SAVED VIEW</p>
+            <button class="icon-btn view-name-close" type="button" aria-label="关闭">×</button>
+          </div>
+          <h2>保存当前视图</h2>
+          <p class="view-name-hint">会保存搜索词、快捷筛选和排序方式，可在其他浏览器中使用。</p>
+          <label class="field">
+            <span>视图名称</span>
+            <input class="text-input" id="viewNameInput" maxlength="80" placeholder="例如：今天要处理的高优先级" required>
+          </label>
+          <div class="dialog-actions">
+            <button class="btn btn-quiet" type="button" data-close>取消</button>
+            <button class="btn btn-primary" type="submit">保存视图</button>
+          </div>
+        </form>`;
+      document.body.append(dialog);
+      const input = dialog.querySelector('#viewNameInput');
+      input.value = suggested;
+      dialog.querySelector('.view-name-close').addEventListener('click', () => finish(''));
+      dialog.querySelector('[data-close]').addEventListener('click', () => finish(''));
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) finish('');
+      });
+      dialog.querySelector('form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        finish(input.value.trim());
+      });
+      dialog.addEventListener('close', () => {
+        if (!settled) {
+          settled = true;
+          resolve('');
+        }
+        dialog.remove();
+      }, { once: true });
+      dialog.showModal();
+      input.focus();
+      input.select();
+    });
+  }
+
+  saveViewButton?.addEventListener('click', async () => {
+    const suggested = filters.query
+      ? `搜索：${filters.query.slice(0, 24)}`
+      : filters.quick === 'due' ? '到期任务'
+      : filters.quick === 'high' ? '高优先级'
+      : prefs.sortMode === 'manual' ? '全部任务' : `${sortSelect?.selectedOptions[0]?.textContent || '自定义'}视图`;
+    const name = await askViewName(suggested);
+    if (!name) return;
+
+    const config = currentViewConfig();
+    const response = await window.FlowdayAuth.request('/api/views', {
+      method: 'POST',
+      body: JSON.stringify({ name, config })
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      savedViews.push(data.view);
+      renderSavedViews();
+      showToast('视图已保存');
+    } else {
+      showToast('视图保存失败，请稍后重试');
+    }
+  });
+
+  window.addEventListener('popstate', () => {
+    readUrlState();
+    sortTasks(prefs.sortMode);
+    render();
+  });
+
   window.FlowdayBoard = {
     syncNow: () => syncWithCloud(),
     getSyncState: () => ({ cloudReady, syncInFlight, deleteQueueSize: Object.keys(deleteQueue).length })
@@ -2311,6 +2758,7 @@
     buildSegments();
     renderDate();
     tasks = loadTasks();
+    readUrlState();
 
     if (!storageAvailable) showStorageWarning();
 
@@ -2323,6 +2771,7 @@
     render({ initial: true });
     maybeShowDueReminder();
     window.dispatchEvent(new CustomEvent('flowday:board-ready'));
+    loadSavedViews().catch(() => {});
     initializeCloudSync().catch(() => {});
   }
 
