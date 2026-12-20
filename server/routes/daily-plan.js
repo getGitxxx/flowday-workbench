@@ -33,8 +33,11 @@ export default asyncHandler(async function dailyPlanRoute(req, res) {
     const body = await readJsonBody(req, { limitBytes: 24_000 });
     const planDate = parseDateParam(body.date || date);
     const focusTaskIds = Array.isArray(body.focusTaskIds)
-      ? [...new Set(body.focusTaskIds.filter((id) => typeof id === 'string'))].slice(0, 8)
+      ? [...new Set(body.focusTaskIds.filter((id) => typeof id === 'string'))]
       : [];
+    if (focusTaskIds.length > 5) {
+      return sendError(res, 400, 'TOO_MANY_FOCUS_TASKS', '每日重点最多选择 5 个任务。');
+    }
     const blocked = String(body.blocked || '').slice(0, 5000);
     const tomorrow = String(body.tomorrow || '').slice(0, 10_000);
     const notes = String(body.notes || '').slice(0, 10_000);

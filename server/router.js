@@ -10,6 +10,7 @@ import passwordHandler from './routes/auth/password.js';
 import cronHealthHandler from './routes/cron/health.js';
 import genericWebhookHandler from './routes/webhooks/generic.js';
 import taskSyncHandler from './routes/tasks/sync.js';
+import taskDetailHandler from './routes/tasks/detail.js';
 import taskSearchHandler from './routes/tasks/search.js';
 import tokensHandler from './routes/tokens/index.js';
 import tokenItemHandler from './routes/tokens/[id].js';
@@ -168,6 +169,8 @@ function resolveRoute(pathname) {
       return auditHandler;
     case '/tasks/sync':
       return taskSyncHandler;
+    case '/tasks/detail':
+      return taskDetailHandler;
     case '/tasks/search':
       return taskSearchHandler;
     case '/github/search':

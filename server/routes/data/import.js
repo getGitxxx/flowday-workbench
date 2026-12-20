@@ -94,7 +94,18 @@ export default asyncHandler(async function fullImport(req, res) {
   const links = asArray(payload.taskExternalLinks);
   const attachments = asArray(payload.attachments);
   const inboxEvents = asArray(payload.inboxEvents);
+  const reminders = asArray(payload.reminders);
+  const notifications = asArray(payload.notifications);
   const metrics = asArray(payload.metricSnapshots);
+
+  const reminderIdMap = new Map();
+  for (const reminder of reminders) {
+    if (reminder.id) reminderIdMap.set(reminder.id, mapUuid(user.id, 'reminder', reminder.id));
+  }
+  const notificationIdMap = new Map();
+  for (const notification of notifications) {
+    if (notification.id) notificationIdMap.set(notification.id, mapUuid(user.id, 'notification', notification.id));
+  }
 
   const externalObjectMap = new Map();
   for (const object of externalObjects) {
@@ -142,7 +153,9 @@ export default asyncHandler(async function fullImport(req, res) {
   const result = await withTransaction(async (client) => {
     const counts = {
       tasks: 0, timeEntries: 0, views: 0, plans: 0, reports: 0,
-      externalObjects: 0, links: 0, attachments: 0, inboxEvents: 0, metrics: 0, taskEvents: 0
+      externalObjects: 0, links: 0, attachments: 0, attachmentsSkippedDeleted: 0,
+      inboxEvents: 0, reminders: 0, notifications: 0, metrics: 0, taskEvents: 0,
+      tasksDeletedState: 0
     };
 
     if (mode === 'replace') {
@@ -158,6 +171,25 @@ export default asyncHandler(async function fullImport(req, res) {
 
     const syncResult = await syncTasks(client, user, normalizedTasks, []);
     counts.tasks = syncResult.upserted;
+
+    // syncTasks models active tasks; restore archive/deletion state from export.
+    for (const rawTask of tasks) {
+      const mappedTaskId = taskIdMap.get(String(rawTask.id));
+      if (!mappedTaskId) continue;
+      const deletedAt = rawTask.deleted_at ? dateOrNow(rawTask.deleted_at) : null;
+      const archivedAt = rawTask.archived_at ? dateOrNow(rawTask.archived_at) : null;
+      if (deletedAt || rawTask.archived || archivedAt) {
+        await client.query(
+          `UPDATE tasks
+              SET deleted_at=$3,
+                  archived=$4,
+                  archived_at=$5
+            WHERE id=$1 AND user_id=$2`,
+          [mappedTaskId, user.id, deletedAt, Boolean(rawTask.archived), archivedAt]
+        );
+        if (deletedAt) counts.tasksDeletedState += 1;
+      }
+    }
 
     for (const object of externalObjects) {
       if (!object.id || !UUID_RE.test(object.id)) continue;
@@ -284,6 +316,10 @@ export default asyncHandler(async function fullImport(req, res) {
     }
 
     for (const attachment of attachments) {
+      if (attachment.deleted_at) {
+        counts.attachmentsSkippedDeleted += 1;
+        continue;
+      }
       const mappedAttachmentId = attachmentIdMap.get(attachment.id);
       const mappedTaskId = taskIdMap.get(attachment.task_id);
       if (!mappedAttachmentId || !mappedTaskId) continue;
@@ -325,6 +361,57 @@ export default asyncHandler(async function fullImport(req, res) {
         ]
       );
       counts.inboxEvents += 1;
+    }
+
+    for (const reminder of reminders) {
+      const mappedReminderId = reminderIdMap.get(reminder.id);
+      if (!mappedReminderId || !reminder.remind_at) continue;
+      const mappedTaskId = taskIdMap.get(reminder.task_id) || null;
+      await client.query(
+        `INSERT INTO reminders
+           (id,user_id,task_id,kind,remind_at,status,snoozed_until,channel,payload,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          mappedReminderId, user.id, mappedTaskId,
+          ['due', 'daily_plan', 'recurring', 'custom'].includes(reminder.kind) ? reminder.kind : 'custom',
+          dateOrNow(reminder.remind_at),
+          ['pending', 'sent', 'snoozed', 'cancelled'].includes(reminder.status) ? reminder.status : 'pending',
+          reminder.snoozed_until ? dateOrNow(reminder.snoozed_until) : null,
+          ['in_app', 'webhook'].includes(reminder.channel) ? reminder.channel : 'in_app',
+          JSON.stringify(reminder.payload || {}),
+          dateOrNow(reminder.created_at)
+        ]
+      );
+      counts.reminders += 1;
+    }
+
+    for (const notification of notifications) {
+      const mappedNotificationId = notificationIdMap.get(notification.id);
+      if (!mappedNotificationId || !notification.dedupe_key) continue;
+      const mappedReminderId = reminderIdMap.get(notification.reminder_id) || null;
+      await client.query(
+        `INSERT INTO notifications
+           (id,user_id,reminder_id,channel,destination,title,body,status,dedupe_key,
+            payload,attempts,error,sent_at,read_at,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15)
+         ON CONFLICT (dedupe_key) DO NOTHING`,
+        [
+          mappedNotificationId, user.id, mappedReminderId,
+          notification.channel || 'in_app', notification.destination || null,
+          String(notification.title || '通知').slice(0, 200),
+          String(notification.body || '').slice(0, 2000),
+          ['pending', 'sent', 'failed', 'read'].includes(notification.status) ? notification.status : 'pending',
+          `import:${user.id}:${notification.dedupe_key}`,
+          JSON.stringify(notification.payload || {}),
+          Number(notification.attempts) || 0,
+          notification.error || null,
+          notification.sent_at ? dateOrNow(notification.sent_at) : null,
+          notification.read_at ? dateOrNow(notification.read_at) : null,
+          dateOrNow(notification.created_at)
+        ]
+      );
+      counts.notifications += 1;
     }
 
     for (const snapshot of metrics) {

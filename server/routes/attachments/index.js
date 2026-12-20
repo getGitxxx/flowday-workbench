@@ -77,11 +77,17 @@ export default asyncHandler(async function attachmentsCollection(req, res) {
       return sendError(res, 502, 'BLOB_UPLOAD_FAILED', '文件存储失败，请稍后重试。');
     }
 
+    const isSearchableText = checked.mimeType.startsWith('text/')
+      || ['application/json', 'application/csv'].includes(checked.mimeType);
+    const searchText = isSearchableText
+      ? buffer.toString('utf8').slice(0, 200_000)
+      : null;
+
     const inserted = await query(
       `INSERT INTO attachments (
          id, task_id, user_id, storage_provider, pathname, url,
-         filename, mime_type, size_bytes, visibility, metadata
-       ) VALUES ($1,$2,$3,'vercel_blob',$4,$5,$6,$7,$8,'private',$9::jsonb)
+         filename, mime_type, size_bytes, visibility, metadata, search_text
+       ) VALUES ($1,$2,$3,'vercel_blob',$4,$5,$6,$7,$8,'private',$9::jsonb,$10)
        RETURNING *`,
       [
         attachmentId,
@@ -92,7 +98,8 @@ export default asyncHandler(async function attachmentsCollection(req, res) {
         safeFilename,
         checked.mimeType,
         buffer.length,
-        JSON.stringify({ kind: checked.kind, etag: blob.etag || null })
+        JSON.stringify({ kind: checked.kind, etag: blob.etag || null }),
+        searchText
       ]
     );
 

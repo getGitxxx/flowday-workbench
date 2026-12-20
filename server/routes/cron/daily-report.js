@@ -4,6 +4,7 @@ import { getOwnerUserId } from '../../../lib/github.js';
 import { shanghaiDate, parseDateParam } from '../../../lib/day.js';
 import { generateDailyReport, upsertGeneratedReport, normalizeReport } from '../../../lib/report-generator.js';
 import { recordSyncFailure } from '../../../lib/delivery-sync.js';
+import { applyRetentionPolicies } from '../../../lib/retention.js';
 
 export default asyncHandler(async function cronDailyReport(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -25,11 +26,19 @@ export default asyncHandler(async function cronDailyReport(req, res) {
     const generated = await generateDailyReport(userId, date);
     const { report, preserved } = await upsertGeneratedReport(userId, date, generated);
 
+    let retention = null;
+    try {
+      retention = await applyRetentionPolicies();
+    } catch (retentionError) {
+      retention = { error: retentionError.message };
+    }
+
     return sendJson(res, 200, {
       ok: true,
       date,
       preservedEdited: preserved,
       edited: report.edited,
+      retention,
       report: normalizeReport(report)
     });
   } catch (error) {

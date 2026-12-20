@@ -331,9 +331,12 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
     setActiveTab('markdown');
   });
 
-  function loadDialogState() {
+  let detailLoadSeq = 0;
+
+  async function loadDialogState() {
     if (!dialog.open) return;
 
+    const loadSeq = ++detailLoadSeq;
     const mode = dialog.dataset.mode;
     currentTaskId = dialog.dataset.taskId || null;
     setPreview(false);
@@ -342,14 +345,39 @@ if (dialog && extras && markdownInputHidden && checklistInputHidden) {
       const task = window.FlowdayBoardActions?.getTasks?.().find((item) => item.id === currentTaskId);
       markdownEditor.value = task?.markdown || '';
       items = normalizeItems(task?.checklist);
+      renderChecklist();
+      syncHidden();
+      setActiveTab('markdown');
+
+      try {
+        const detailed = await window.FlowdayBoardActions?.ensureTaskDetail?.(currentTaskId);
+        if (
+          loadSeq !== detailLoadSeq
+          || !dialog.open
+          || dialog.dataset.mode !== 'edit'
+          || dialog.dataset.taskId !== currentTaskId
+        ) {
+          return;
+        }
+        if (detailed) {
+          markdownEditor.value = detailed.markdown || '';
+          items = normalizeItems(detailed.checklist);
+          renderChecklist();
+          syncHidden();
+          if (previewToggle.getAttribute('aria-pressed') === 'true') {
+            markdownPreview.innerHTML = renderMarkdown(markdownEditor.value);
+          }
+        }
+      } catch {
+        // Keep locally cached values; the board remains editable.
+      }
     } else {
       markdownEditor.value = '';
       items = [];
+      renderChecklist();
+      syncHidden();
+      setActiveTab('markdown');
     }
-
-    renderChecklist();
-    syncHidden();
-    setActiveTab('markdown');
   }
 
   tabs.forEach((tab) => tab.addEventListener('click', () => setActiveTab(tab.dataset.detailTab)));

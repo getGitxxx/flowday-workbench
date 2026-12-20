@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { query, withTransaction } from '../../../lib/db.js';
 import { asyncHandler, readRawBody, sendError, sendJson } from '../../../lib/http.js';
 import { githubSignatureIsValid, stableDeliveryId } from '../../../lib/webhook-security.js';
@@ -33,11 +34,19 @@ export default asyncHandler(async function githubWebhook(req, res) {
   }
 
   if (!githubSignatureIsValid(rawBody, signature, secret)) {
+    const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+    const ipHash = crypto.createHash('sha256').update(`${process.env.APP_SECRET || 'flowday'}:${ip}`).digest('hex').slice(0, 24);
     await query(
-      `INSERT INTO webhook_events (provider, delivery_id, event_type, signature_valid, status, payload, error)
-       VALUES ('github', $1, $2, false, 'failed', $3::jsonb, 'invalid_signature')
+      `INSERT INTO webhook_events (provider, delivery_id, event_type, signature_valid, status, headers, payload, error)
+       VALUES ('github', $1, $2, false, 'failed', $3::jsonb, $4::jsonb, 'invalid_signature')
        ON CONFLICT (provider, delivery_id) DO NOTHING`,
-      [deliveryId, eventType, JSON.stringify({ raw: rawBody.slice(0, 50_000) })]
+      [
+        deliveryId,
+        eventType,
+        JSON.stringify({ ipHash, userAgent: String(req.headers['user-agent'] || '').slice(0, 160) }),
+        JSON.stringify({ bytes: rawBody.length, bodySha256: bodyHash, preview: rawBody.slice(0, 200).toString('utf8') })
+      ]
     ).catch(() => {});
 
     return sendError(res, 401, 'INVALID_SIGNATURE', 'GitHub Webhook 签名无效。');

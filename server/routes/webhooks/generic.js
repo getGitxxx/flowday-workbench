@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { query } from '../../../lib/db.js';
 import { asyncHandler, readRawBody, sendError, sendJson } from '../../../lib/http.js';
 import { flowdaySignatureIsValid, stableDeliveryId } from '../../../lib/webhook-security.js';
@@ -11,18 +12,22 @@ async function handler(req, res) {
   }
 
   const rawBody = await readRawBody(req, { limitBytes: 1_000_000 });
-  const secret = process.env.WEBHOOK_SECRET || process.env.APP_SECRET;
+  const secret = process.env.WEBHOOK_SECRET;
   const signature = req.headers['x-flowday-signature'];
 
-  if (!flowdaySignatureIsValid(rawBody, signature, secret)) {
+  if (!secret || !flowdaySignatureIsValid(rawBody, signature, secret)) {
+    const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+    const ipHash = crypto.createHash('sha256').update(`${secret || 'invalid'}:${ip}`).digest('hex').slice(0, 24);
     await query(
-      `INSERT INTO webhook_events (provider, delivery_id, event_type, signature_valid, status, payload)
-       VALUES ('generic', $1, $2, false, 'failed', $3::jsonb)
+      `INSERT INTO webhook_events (provider, delivery_id, event_type, signature_valid, status, headers, payload)
+       VALUES ('generic', $1, $2, false, 'failed', $3::jsonb, $4::jsonb)
        ON CONFLICT (provider, delivery_id) DO NOTHING`,
       [
         stableDeliveryId('invalid', rawBody, req.headers['x-delivery-id']),
         String(req.headers['x-event-type'] || 'unknown').slice(0, 100),
-        JSON.stringify({ raw: rawBody.slice(0, 50_000) })
+        JSON.stringify({ ipHash, userAgent: String(req.headers['user-agent'] || '').slice(0, 160) }),
+        JSON.stringify({ bytes: rawBody.length, bodySha256: bodyHash, preview: rawBody.slice(0, 200).toString('utf8') })
       ]
     ).catch(() => {});
 

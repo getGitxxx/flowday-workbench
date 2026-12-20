@@ -10,6 +10,7 @@ if (TEST_DATABASE_URL) {
   process.env.DATABASE_URL = TEST_DATABASE_URL;
   process.env.APP_SECRET = process.env.APP_SECRET || 'integration-app-secret-0123456789';
   process.env.CRON_SECRET = process.env.CRON_SECRET || 'integration-cron-secret';
+  process.env.WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'integration-webhook-secret-0123456789';
 }
 
 const EMAIL = 'integration@flowday.test';
@@ -71,8 +72,8 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
       assert.ok(names.includes(name), `missing ${name}`);
     }
     const migrations = await query(`SELECT count(*)::int count, max(filename) latest FROM schema_migrations`);
-    assert.ok(migrations.rows[0].count >= 3);
-    assert.match(migrations.rows[0].latest, /0003/);
+    assert.ok(migrations.rows[0].count >= 4);
+    assert.match(migrations.rows[0].latest, /0004/);
   });
 
   test('login rejects bad password, accepts owner cookie, and protects APIs', async () => {
@@ -133,7 +134,7 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
   });
 
   test('generic webhook delivery is idempotent and fingerprint aggregates', async () => {
-    const secret = process.env.APP_SECRET;
+    const secret = process.env.WEBHOOK_SECRET;
     const fingerprint = `integration-fp-${Date.now()}`;
     const payload = JSON.stringify({
       title: '集成 Webhook 告警',
@@ -199,6 +200,36 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
       [delivery]
     );
     assert.equal(deliveries.rows[0].count, 1);
+  });
+
+  test('I-7 invalid webhook signatures store only truncated metadata, not full payload', async () => {
+    const marker = `INVALID_RAW_MARKER_${Date.now()}`;
+    const body = JSON.stringify({
+      padding: 'x'.repeat(260),
+      marker
+    });
+    const response = await fetch(`${baseUrl}/api/webhooks/generic`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-event-type': 'invalid_signature_test',
+        'x-delivery-id': `invalid-${crypto.randomUUID()}`,
+        'x-flowday-signature': 'deadbeef'
+      },
+      body
+    });
+    assert.equal(response.status, 401);
+
+    const row = await query(
+      `SELECT payload, headers FROM webhook_events
+        WHERE provider='generic' AND event_type='invalid_signature_test'
+        ORDER BY received_at DESC LIMIT 1`
+    );
+    assert.equal(row.rowCount, 1);
+    assert.equal(row.rows[0].payload.bytes, Buffer.byteLength(body));
+    assert.ok(row.rows[0].payload.bodySha256);
+    assert.equal(JSON.stringify(row.rows[0].payload).includes(marker), false);
+    assert.ok(row.rows[0].headers.ipHash);
   });
 
   test('daily report aggregates plan, time and task facts', async () => {
@@ -279,4 +310,370 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     const again = await processRecurringTasks(ownerId);
     assert.equal(again.generated.length, 0);
   });
+
+  test('I-1 stale full sync cannot resurrect a deleted task; restore wins', async () => {
+    const id = 'integration-delete-guard';
+    const updatedAt = Date.now();
+    const task = {
+      id,
+      title: '删除版本守卫',
+      status: 'todo',
+      markdown: 'must survive stale sync',
+      createdAt: updatedAt,
+      updatedAt
+    };
+
+    const created = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ tasks: [task], deletedIds: [] })
+    });
+    assert.equal(created.status, 200);
+
+    const deleted = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ summary: true, tasks: [], deletedIds: [id] })
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.deleted >= 1, true);
+    assert.equal((deleted.body.tasks || []).some((item) => item.id === id), false);
+
+    const stale = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ summary: true, tasks: [task], deletedIds: [] })
+    });
+    assert.equal(stale.status, 200);
+    assert.equal(stale.body.upserted, 0);
+    assert.equal(stale.body.skipped >= 1, true);
+    assert.equal((stale.body.tasks || []).some((item) => item.id === id), false);
+
+    const afterStale = await query(
+      `SELECT deleted_at, markdown FROM tasks WHERE id=$1 AND user_id=$2`,
+      [id, ownerId]
+    );
+    assert.ok(afterStale.rows[0].deleted_at);
+    assert.match(afterStale.rows[0].markdown, /must survive/);
+
+    const list = await api('/api/tasks/sync?summary=1');
+    assert.equal(list.status, 200);
+    assert.equal((list.body.tasks || []).some((item) => item.id === id), false);
+
+    const restored = await api('/api/trash', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'restore', ids: [id] })
+    });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.restored, 1);
+
+    const staleAfterRestore = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ summary: true, tasks: [task], deletedIds: [] })
+    });
+    assert.equal(staleAfterRestore.status, 200);
+    const restoredRow = await query(
+      `SELECT deleted_at FROM tasks WHERE id=$1 AND user_id=$2`,
+      [id, ownerId]
+    );
+    assert.equal(restoredRow.rows[0].deleted_at, null);
+  });
+
+  test('I-9 summary sync omits large fields but detail endpoint returns them and omitted fields are preserved', async () => {
+    const id = 'integration-summary-detail';
+    const updatedAt = Date.now();
+    const task = {
+      id,
+      title: '摘要同步',
+      status: 'doing',
+      markdown: '## LONG_DETAIL_MARKER',
+      checklist: [{ id: 'c', text: 'CHECK_DETAIL', done: false }],
+      createdAt: updatedAt,
+      updatedAt
+    };
+
+    const saved = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ tasks: [task], deletedIds: [] })
+    });
+    assert.equal(saved.status, 200);
+
+    const summary = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ summary: true, tasks: [], deletedIds: [] })
+    });
+    const summaryTask = summary.body.tasks.find((item) => item.id === id);
+    assert.ok(summaryTask);
+    assert.equal(Object.prototype.hasOwnProperty.call(summaryTask, 'markdown'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(summaryTask, 'checklist'), false);
+    assert.equal(summaryTask.hasMarkdown, true);
+
+    const detail = await api(`/api/tasks/detail?id=${encodeURIComponent(id)}`);
+    assert.equal(detail.status, 200);
+    assert.match(detail.body.task.markdown, /LONG_DETAIL_MARKER/);
+    assert.equal(detail.body.task.checklist[0].text, 'CHECK_DETAIL');
+
+    const omitted = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        summary: true,
+        tasks: [{ id, title: task.title, status: task.status, createdAt: updatedAt, updatedAt }],
+        deletedIds: []
+      })
+    });
+    assert.equal(omitted.status, 200);
+    const row = await query(`SELECT markdown FROM tasks WHERE id=$1`, [id]);
+    assert.match(row.rows[0].markdown, /LONG_DETAIL_MARKER/);
+  });
+
+  test('I-2 daily report only counts issues, CI and deployments inside Shanghai day window', async () => {
+    const { shanghaiDate, dayBounds } = await import('../lib/day.js');
+    const { generateDailyReport } = await import('../lib/report-generator.js');
+    const today = shanghaiDate();
+    const { start, end } = dayBounds(today);
+
+    async function objectWithLink({ objectType, externalId, title, when, provider = 'github' }) {
+      const objectId = crypto.randomUUID();
+      await query(
+        `INSERT INTO external_objects
+           (id,user_id,provider,object_type,external_id,number,title,state,url,external_updated_at,last_synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$9)`,
+        [objectId, ownerId, provider, objectType, externalId.slice(0, 40),
+          Math.abs(hashCode(externalId)) % 100000, title, `https://example.test/${externalId}`, when]
+      );
+      await query(
+        `INSERT INTO task_external_links(task_id,external_object_id,relation)
+         VALUES ('integration-task-1',$1,'related')`,
+        [objectId]
+      );
+      return objectId;
+    }
+
+    const oldWhen = new Date(start.getTime() - 2 * 86_400_000);
+    const inWhen = new Date(start.getTime() + 3_600_000);
+
+    const oldIssue = await objectWithLink({
+      objectType: 'issue', externalId: `old-issue-${Date.now()}`, title: 'OLD_ISSUE_SHOULD_NOT_APPEAR', when: oldWhen
+    });
+    const newIssue = await objectWithLink({
+      objectType: 'issue', externalId: `new-issue-${Date.now()}`, title: 'IN_WINDOW_ISSUE_MARKER', when: inWhen
+    });
+
+    const oldCheckObject = await objectWithLink({
+      objectType: 'check_run', externalId: `old-check-${Date.now()}`, title: 'OLD_CHECK', when: oldWhen
+    });
+    await query(
+      `INSERT INTO ci_checks(external_object_id,check_name,status,conclusion,details_url,completed_at)
+       VALUES ($1,'OLD_CI_SHOULD_NOT_APPEAR','completed','failure',$2,$3)`,
+      [oldCheckObject, 'https://example.test/old-ci', oldWhen]
+    );
+    const newCheckObject = await objectWithLink({
+      objectType: 'check_run', externalId: `new-check-${Date.now()}`, title: 'NEW_CHECK', when: inWhen
+    });
+    await query(
+      `INSERT INTO ci_checks(external_object_id,check_name,status,conclusion,details_url,completed_at)
+       VALUES ($1,'IN_WINDOW_CI_MARKER','completed','success',$2,$3)`,
+      [newCheckObject, 'https://example.test/new-ci', inWhen]
+    );
+
+    const oldDeployObject = await objectWithLink({
+      objectType: 'deployment', provider: 'vercel', externalId: `old-deploy-${Date.now()}`,
+      title: 'OLD_DEPLOY_OBJECT', when: oldWhen
+    });
+    await query(
+      `INSERT INTO deployments(external_object_id,deployment_id,environment,state,commit_sha,created_at_external)
+       VALUES ($1,$2,'production','READY',$3,$4)`,
+      [oldDeployObject, `old-dep-${crypto.randomUUID()}`, 'olddeploysha0000000000000000000000000001', oldWhen]
+    );
+    const newDeployObject = await objectWithLink({
+      objectType: 'deployment', provider: 'vercel', externalId: `new-deploy-${Date.now()}`,
+      title: 'NEW_DEPLOY_OBJECT', when: inWhen
+    });
+    await query(
+      `INSERT INTO deployments(external_object_id,deployment_id,environment,state,commit_sha,created_at_external)
+       VALUES ($1,$2,'production','READY',$3,$4)`,
+      [newDeployObject, `new-dep-${crypto.randomUUID()}`, 'innewwindowsha0000000000000000000000001', inWhen]
+    );
+
+    const report = await generateDailyReport(ownerId, today);
+    assert.match(report.contentMd, /IN_WINDOW_ISSUE_MARKER/);
+    assert.match(report.contentMd, /IN_WINDOW_CI_MARKER/);
+    assert.match(report.contentMd, /inneww/);
+    assert.doesNotMatch(report.contentMd, /OLD_ISSUE_SHOULD_NOT_APPEAR/);
+    assert.doesNotMatch(report.contentMd, /OLD_CI_SHOULD_NOT_APPEAR/);
+    assert.doesNotMatch(report.contentMd, /olddep/);
+    assert.equal(report.data.issues >= 1, true);
+    assert.equal(report.data.checks >= 1, true);
+    assert.equal(report.data.deployments >= 1, true);
+    assert.ok(start < end);
+  });
+
+  test('I-4 attachment filename and extracted text are searchable', async () => {
+    const attachmentId = crypto.randomUUID();
+    await query(
+      `INSERT INTO attachments
+         (id,task_id,user_id,storage_provider,pathname,url,filename,mime_type,search_text)
+       VALUES ($1,'integration-task-1',$2,'test',$3,$4,$5,'text/plain',$6)`,
+      [
+        attachmentId,
+        ownerId,
+        `${ownerId}/integration-search.txt`,
+        `https://example.test/${attachmentId}`,
+        'UNIQUE_FILENAME_ZEPHYR.txt',
+        'body with UNIQUE_CONTENT_QUUX'
+      ]
+    );
+
+    const byFilename = await api(`/api/tasks/search?q=${encodeURIComponent('UNIQUE_FILENAME_ZEPHYR')}`);
+    assert.equal(byFilename.status, 200);
+    assert.ok(byFilename.body.tasks.some((task) => task.id === 'integration-task-1'));
+
+    const byContent = await api(`/api/tasks/search?q=${encodeURIComponent('UNIQUE_CONTENT_QUUX')}`);
+    assert.equal(byContent.status, 200);
+    assert.ok(byContent.body.tasks.some((task) => task.id === 'integration-task-1'));
+  });
+
+  test('I-5 import restores deletion state, reminders and notifications and skips deleted attachments', async () => {
+    const stamp = Date.now();
+    const taskId = `i5-import-task-${stamp}`;
+    const reminderId = crypto.randomUUID();
+    const notificationId = crypto.randomUUID();
+    const dedupeKey = `i5-dedupe-${stamp}`;
+
+    const response = await api('/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: 'merge',
+        data: {
+          tasks: [{
+            id: taskId,
+            title: 'I5_IMPORTED_DELETED_TASK',
+            status: 'todo',
+            createdAt: new Date(stamp).toISOString(),
+            updatedAt: new Date(stamp).toISOString(),
+            deleted_at: new Date(stamp + 1000).toISOString()
+          }],
+          reminders: [{
+            id: reminderId,
+            task_id: taskId,
+            kind: 'custom',
+            remind_at: new Date(stamp - 1000).toISOString(),
+            status: 'pending',
+            channel: 'in_app',
+            payload: { title: 'I5_IMPORTED_REMINDER' }
+          }],
+          notifications: [{
+            id: notificationId,
+            reminder_id: reminderId,
+            channel: 'in_app',
+            title: 'I5_IMPORTED_NOTIFICATION',
+            body: 'restored',
+            status: 'sent',
+            dedupe_key: dedupeKey,
+            created_at: new Date(stamp).toISOString()
+          }],
+          attachments: [{
+            id: crypto.randomUUID(),
+            task_id: taskId,
+            filename: 'I5_DELETED_ATTACHMENT.txt',
+            mime_type: 'text/plain',
+            size_bytes: 10,
+            pathname: 'deleted/path.txt',
+            url: 'https://example.test/deleted.txt',
+            deleted_at: new Date(stamp).toISOString()
+          }]
+        }
+      })
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.counts.tasksDeletedState >= 1, true);
+    assert.equal(response.body.counts.reminders, 1);
+    assert.equal(response.body.counts.notifications, 1);
+    assert.equal(response.body.counts.attachmentsSkippedDeleted, 1);
+
+    const task = await query(
+      `SELECT id, deleted_at FROM tasks WHERE user_id=$1 AND title='I5_IMPORTED_DELETED_TASK'`,
+      [ownerId]
+    );
+    assert.equal(task.rowCount, 1);
+    assert.ok(task.rows[0].deleted_at);
+
+    const reminder = await query(
+      `SELECT r.id FROM reminders r JOIN tasks t ON t.id=r.task_id
+        WHERE r.user_id=$1 AND t.title='I5_IMPORTED_DELETED_TASK'
+          AND r.payload->>'title'='I5_IMPORTED_REMINDER'`,
+      [ownerId]
+    );
+    assert.equal(reminder.rowCount, 1);
+
+    const notification = await query(
+      `SELECT id, dedupe_key FROM notifications
+        WHERE user_id=$1 AND dedupe_key=$2`,
+      [ownerId, `import:${ownerId}:${dedupeKey}`]
+    );
+    assert.equal(notification.rowCount, 1);
+  });
+
+  test('I-10 daily focus rejects more than five tasks', async () => {
+    const response = await api('/api/daily-plan', {
+      method: 'POST',
+      body: JSON.stringify({
+        date: new Date().toISOString().slice(0, 10),
+        focusTaskIds: ['a', 'b', 'c', 'd', 'e', 'f']
+      })
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.error.code, 'TOO_MANY_FOCUS_TASKS');
+  });
+
+  test('I-11 concurrent notification creation uses one dedupe row', async () => {
+    const { createOrRetryNotification } = await import('../lib/notifications.js');
+    const { withTransaction } = await import('../lib/db.js');
+    const dedupeKey = `i11-concurrent-${crypto.randomUUID()}`;
+    const results = await Promise.all([
+      withTransaction((client) => createOrRetryNotification(client, {
+        userId: ownerId, channel: 'in_app', title: 'I11', dedupeKey
+      })),
+      withTransaction((client) => createOrRetryNotification(client, {
+        userId: ownerId, channel: 'in_app', title: 'I11', dedupeKey
+      }))
+    ]);
+    assert.equal(results.length, 2);
+    const rows = await query(
+      `SELECT count(*)::int count FROM notifications WHERE user_id=$1 AND dedupe_key=$2`,
+      [ownerId, dedupeKey]
+    );
+    assert.equal(rows.rows[0].count, 1);
+  });
+
+  test('I-3 capture parses relative due date using Shanghai calendar day', async () => {
+    const { hashToken } = await import('../lib/auth.js');
+    const rawToken = `fdt_${crypto.randomBytes(24).toString('hex')}`;
+    await query(
+      `INSERT INTO api_tokens(user_id,name,token_hash,prefix)
+       VALUES ($1,'integration-capture',$2,$3)`,
+      [ownerId, hashToken(rawToken), rawToken.slice(0, 12)]
+    );
+
+    const { shanghaiDate, dayBounds } = await import('../lib/day.js');
+    const expected = shanghaiDate(dayBounds(shanghaiDate()).end);
+
+    const response = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${rawToken}`
+      },
+      body: JSON.stringify({ text: '截止:明天 验证上海时区' })
+    });
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(body.task.dueDate, expected);
+  });
 });
+
+function hashCode(value) {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
+  }
+  return hash;
+}

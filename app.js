@@ -1285,6 +1285,7 @@
         task.note = note;
         task.markdown = markdown;
         task.checklist = checklist;
+        task.detailsLoaded = true;
         task.tags = tags;
         task.dueDate = dueDate;
         task.priority = priority;
@@ -1302,6 +1303,7 @@
         note,
         markdown,
         checklist,
+        detailsLoaded: true,
         tags,
         dueDate,
         priority,
@@ -2248,7 +2250,37 @@
 
   async function applyRemoteTasks(remoteTasks) {
     remoteApplying = true;
-    const normalized = (remoteTasks || []).map(normalizeTask).filter(Boolean);
+    const previousById = new Map(tasks.map((task) => [task.id, task]));
+    const detailState = new Map();
+
+    const mergedRemoteTasks = (remoteTasks || []).map((remote) => {
+      if (!remote || typeof remote !== 'object') return remote;
+      const previous = previousById.get(remote.id);
+      const summary = remote.summary === true
+        || (!Object.prototype.hasOwnProperty.call(remote, 'markdown')
+          && !Object.prototype.hasOwnProperty.call(remote, 'checklist'));
+
+      if (!summary) {
+        detailState.set(remote.id, true);
+        return remote;
+      }
+
+      const sameVersion = previous
+        && Number(previous.updatedAt || 0) === Number(remote.updatedAt || 0);
+      const reuseDetails = previous?.detailsLoaded === true && sameVersion;
+      detailState.set(remote.id, reuseDetails);
+
+      return {
+        ...remote,
+        markdown: reuseDetails ? (previous.markdown || '') : '',
+        checklist: reuseDetails ? (previous.checklist || []) : []
+      };
+    });
+
+    const normalized = mergedRemoteTasks.map(normalizeTask).filter(Boolean);
+    for (const task of normalized) {
+      task.detailsLoaded = detailState.get(task.id) === true;
+    }
     const same = tasksAreEquivalent(normalized);
 
     tasks = normalized;
@@ -2303,10 +2335,22 @@
       const response = await window.FlowdayAuth.request('/api/tasks/sync', {
         method: 'POST',
         body: JSON.stringify({
-          tasks: tasks.map((task) => ({
-            ...task,
-            sortIndex: Number(task.sortIndex) || 0
-          })),
+          summary: true,
+          tasks: tasks.map((task) => {
+            const payload = {
+              ...task,
+              sortIndex: Number(task.sortIndex) || 0
+            };
+            delete payload.detailsLoaded;
+            // Summary tasks have not fetched markdown/checklist yet. Omit the
+            // fields so the server preserves stored details instead of treating
+            // local empty placeholders as intentional clears.
+            if (task.detailsLoaded === false) {
+              delete payload.markdown;
+              delete payload.checklist;
+            }
+            return payload;
+          }),
           deletedIds
         })
       });
@@ -2376,7 +2420,7 @@
     rebuildSyncBaseline();
 
     try {
-      const response = await window.FlowdayAuth.request('/api/tasks/sync');
+      const response = await window.FlowdayAuth.request('/api/tasks/sync?summary=1');
       if (!response.ok) throw new Error(`读取云端数据失败（${response.status}）`);
       const data = await response.json();
       const remoteTasks = data.tasks || [];
@@ -2399,6 +2443,28 @@
       if (error?.message === 'UNAUTHORIZED') return;
       setSyncNote('云端连接失败，当前可继续使用本地缓存。', 'error');
     }
+  }
+
+  async function ensureTaskDetail(taskId, { force = false } = {}) {
+    const existing = findTask(taskId);
+    if (!existing) return null;
+    if (!force && existing.detailsLoaded === true) return existing;
+
+    const response = await window.FlowdayAuth.request(
+      `/api/tasks/detail?id=${encodeURIComponent(taskId)}`
+    );
+    if (!response.ok) throw new Error(`任务详情加载失败（${response.status}）`);
+    const data = await response.json();
+    const detail = data.task;
+    const task = findTask(taskId);
+    if (!task || !detail) return detail || null;
+
+    task.markdown = detail.markdown || '';
+    task.checklist = Array.isArray(detail.checklist) ? detail.checklist : [];
+    task.detailsLoaded = true;
+    writeTasksToLocalStorage();
+    syncBaseline.set(task.id, taskSignature(task));
+    return task;
   }
 
   syncMergeButton?.addEventListener('click', async () => {
@@ -2840,6 +2906,7 @@
     moveTask: moveTaskToStatus,
     openCreate: openCreateDialog,
     openEdit: openEditDialog,
+    ensureTaskDetail,
     getTasks: () => cloneTasks(tasks.filter((task) => !task.deletedAt)),
     focusSearch(query = '') {
       if (!searchInput) return;

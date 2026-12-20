@@ -35,8 +35,12 @@ async function ensureMigrationTable() {
 }
 
 async function appliedMigrations() {
-  const result = await client.query('SELECT filename FROM schema_migrations');
-  return new Set(result.rows.map((row) => row.filename));
+  const result = await client.query('SELECT filename, checksum FROM schema_migrations');
+  return new Map(result.rows.map((row) => [row.filename, row.checksum]));
+}
+
+function checksumFor(sql) {
+  return Buffer.from(sql).toString('base64url').slice(0, 64);
 }
 
 async function run() {
@@ -49,15 +53,26 @@ async function run() {
     .sort();
 
   let appliedCount = 0;
+  const checksumMismatches = [];
 
   for (const filename of files) {
+    const sql = await fs.readFile(path.join(migrationsDir, filename), 'utf8');
+    const checksum = checksumFor(sql);
+
     if (applied.has(filename)) {
+      const storedChecksum = applied.get(filename);
+      if (storedChecksum && storedChecksum !== checksum) {
+        checksumMismatches.push(filename);
+        console.warn(
+          `WARNING checksum mismatch for applied migration ${filename}: ` +
+          'the committed SQL differs from what was originally applied. ' +
+          'Avoid editing applied migrations; add a new numbered migration instead.'
+        );
+      }
       console.log(`skip ${filename}`);
       continue;
     }
 
-    const sql = await fs.readFile(path.join(migrationsDir, filename), 'utf8');
-    const checksum = Buffer.from(sql).toString('base64url').slice(0, 64);
 
     console.log(`apply ${filename}`);
     try {
@@ -77,9 +92,14 @@ async function run() {
   }
 
   const { rows } = await client.query('SELECT filename FROM schema_migrations ORDER BY filename');
+  const strict = process.env.MIGRATION_CHECKSUM_STRICT === '1';
+  if (strict && checksumMismatches.length > 0) {
+    throw new Error(`Migration checksum mismatch (strict mode): ${checksumMismatches.join(', ')}`);
+  }
   console.log(JSON.stringify({
     ok: true,
     appliedNow: appliedCount,
+    checksumMismatches,
     total: rows.length,
     latest: rows.at(-1)?.filename || null
   }));

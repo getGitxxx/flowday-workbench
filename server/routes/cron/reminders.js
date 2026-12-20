@@ -32,48 +32,53 @@ export default asyncHandler(async function cronReminders(req, res) {
   const details = [];
 
   for (const reminder of due) {
-    const occurrenceKey = (reminder.snoozed_until || reminder.remind_at).toISOString();
-    const dedupeKey = notificationDedupeKey(reminder, occurrenceKey);
-    const payload = reminder.payload || {};
+    try {
+      const occurrenceKey = (reminder.snoozed_until || reminder.remind_at).toISOString();
+      const dedupeKey = notificationDedupeKey(reminder, occurrenceKey);
+      const payload = reminder.payload || {};
 
-    const title = payload.title
-      || (reminder.kind === 'due' ? '任务到期提醒' : 'Flowday 提醒');
-    const body = payload.note
-      || (reminder.task_id ? '你有一个任务需要处理。' : '这是一条 Flowday 提醒。');
+      const title = payload.title
+        || (reminder.kind === 'due' ? '任务到期提醒' : 'Flowday 提醒');
+      const body = payload.note
+        || (reminder.task_id ? '你有一个任务需要处理。' : '这是一条 Flowday 提醒。');
 
-    const result = await withTransaction(async (client) =>
-      createOrRetryNotification(client, {
-        userId: reminder.user_id,
-        reminderId: reminder.id,
-        channel: reminder.channel,
-        destination: payload.destination || null,
-        title,
-        body,
-        dedupeKey,
-        payload: { ...payload, kind: reminder.kind, taskId: reminder.task_id }
-      })
-    );
-
-    if (result.delivered || result.skipped) {
-      await query(
-        `UPDATE reminders
-            SET status='sent',
-                remind_at=COALESCE(snoozed_until, remind_at),
-                snoozed_until=NULL
-          WHERE id=$1`,
-        [reminder.id]
+      const result = await withTransaction(async (client) =>
+        createOrRetryNotification(client, {
+          userId: reminder.user_id,
+          reminderId: reminder.id,
+          channel: reminder.channel,
+          destination: payload.destination || null,
+          title,
+          body,
+          dedupeKey,
+          payload: { ...payload, kind: reminder.kind, taskId: reminder.task_id }
+        })
       );
-      sent += 1;
-    } else {
-      failed += 1;
-    }
 
-    details.push({
-      reminderId: reminder.id,
-      notificationId: result.notification.id,
-      status: result.notification.status,
-      attempts: result.notification.attempts
-    });
+      if (result.delivered || result.skipped) {
+        await query(
+          `UPDATE reminders
+              SET status='sent',
+                  remind_at=COALESCE(snoozed_until, remind_at),
+                  snoozed_until=NULL
+            WHERE id=$1`,
+          [reminder.id]
+        );
+        sent += 1;
+      } else {
+        failed += 1;
+      }
+
+      details.push({
+        reminderId: reminder.id,
+        notificationId: result.notification.id,
+        status: result.notification.status,
+        attempts: result.notification.attempts
+      });
+    } catch (error) {
+      failed += 1;
+      details.push({ reminderId: reminder.id, error: error.message });
+    }
   }
 
   let recurring = null;

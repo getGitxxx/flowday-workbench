@@ -55,6 +55,17 @@ export default asyncHandler(async function searchTasks(req, res) {
                  WHERE tel.task_id = t.id
                    AND (eo.title ILIKE $3 ESCAPE '\\' OR eo.repo_full_name ILIKE $3 ESCAPE '\\')
               )
+              OR EXISTS (
+                SELECT 1
+                  FROM attachments a
+                 WHERE a.task_id = t.id
+                   AND a.user_id = t.user_id
+                   AND a.deleted_at IS NULL
+                   AND (
+                     a.filename ILIKE $3 ESCAPE '\\'
+                     OR COALESCE(a.search_text, '') ILIKE $3 ESCAPE '\\'
+                   )
+              )
          )
        ORDER BY rank DESC NULLS LAST, t.updated_at DESC
        LIMIT $5

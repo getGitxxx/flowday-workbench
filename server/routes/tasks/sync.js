@@ -8,7 +8,8 @@ async function handler(req, res) {
   if (!user) return;
 
   if (req.method === 'GET') {
-    const tasks = await withTransaction((client) => listTasks(client, user.id));
+    const summary = new URL(req.url, 'http://localhost').searchParams.get('summary') === '1';
+    const tasks = await withTransaction((client) => listTasks(client, user.id, { summary }));
     return sendJson(res, 200, { tasks, serverTime: new Date().toISOString() });
   }
 
@@ -25,8 +26,9 @@ async function handler(req, res) {
     return sendError(res, 413, 'TOO_MANY_TASKS', '单次最多同步 3000 条任务。');
   }
 
+  const summary = body.summary === true;
   const result = await withTransaction((client) =>
-    syncTasks(client, user, incomingTasks, deletedIds)
+    syncTasks(client, user, incomingTasks, deletedIds, { summary })
   );
 
   return sendJson(res, 200, {

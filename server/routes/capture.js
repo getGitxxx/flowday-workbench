@@ -4,6 +4,7 @@ import { requireApiTokenUser } from '../../lib/auth.js';
 import { asyncHandler, readJsonBody, sendError, sendJson } from '../../lib/http.js';
 import { syncTasks } from '../../lib/tasks-repository.js';
 import { parseQuickInput } from '../../js/parse-quick-input.js';
+import { shanghaiDate } from '../../lib/day.js';
 
 async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -22,7 +23,10 @@ async function handler(req, res) {
     return sendError(res, 400, 'EMPTY_CAPTURE', '捕获内容不能为空。');
   }
 
-  const parsed = parseQuickInput(text || sourceUrl || '');
+  // Vercel functions run in UTC; capture due dates must use the owner's
+  // Asia/Shanghai calendar day. Noon +08:00 keeps UTC local-date getters stable.
+  const today = new Date(`${shanghaiDate()}T12:00:00+08:00`);
+  const parsed = parseQuickInput(text || sourceUrl || '', { today });
   const now = Date.now();
   const source = {
     type: body.sourceType || 'api',

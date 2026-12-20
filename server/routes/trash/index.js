@@ -39,7 +39,11 @@ export default asyncHandler(async function trashRoute(req, res) {
       const result = await withTransaction(async (client) => {
         const updated = await client.query(
           `UPDATE tasks
-              SET deleted_at=NULL, archived=false, client_updated_at=now()
+              SET deleted_at=NULL,
+                  archived=false,
+                  client_updated_at = GREATEST(
+                    COALESCE(client_updated_at, updated_at, now()), now()
+                  ) + interval '1 millisecond'
             WHERE user_id=$1 AND id=ANY($2::text[]) AND deleted_at IS NOT NULL
             RETURNING id,title`,
           [user.id, validIds]

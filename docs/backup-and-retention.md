@@ -24,9 +24,9 @@ gunzip -c backups/flowday-<时间>.sql.gz | psql "$DATABASE_URL"
 
 ## 应用层全量导出
 
-登录后可在“数据 → 回收站 / 审计 / 云端备份”下载 `flowday-full` JSON，包含任务、Markdown/清单、工时、每日计划/日报、保存视图、Issue/PR/部署/Check 关联元数据、附件元数据、收件箱、提醒与指标快照。JSON 导入在单事务中完成，默认按原 ID 合并，因此任务—工时—外部对象关联保持一致；替换模式需要显式确认。
+登录后可在“数据 → 回收站 / 审计 / 云端备份”下载 `flowday-full` JSON，包含任务、Markdown/清单、工时、每日计划/日报、保存视图、Issue/PR/部署/Check 关联元数据、附件元数据、收件箱、提醒、通知与指标快照。JSON 导入在单事务中完成，并为同一账号确定性重映射 ID；替换模式需要显式确认。导入会恢复任务的删除/归档状态、提醒与通知历史；已删除附件的元数据会跳过。
 
-附件二进制存储在私有 Vercel Blob store `flowday-attachments`，数据库仅保存对象键、URL 和元数据。必要时使用 Vercel Blob 的保留/复制能力另行备份对象。
+附件二进制存储在私有 Vercel Blob store `flowday-attachments`，数据库仅保存对象键、URL 和元数据。JSON 恢复的是同一 Blob store 中的对象引用，不复制二进制；跨 Blob store 迁移或对象已被清理时，需要另行复制 Blob 对象。必要时使用 Vercel Blob 的保留/复制能力另行备份对象。
 
 ## 保留策略建议
 
@@ -34,3 +34,4 @@ gunzip -c backups/flowday-<时间>.sql.gz | psql "$DATABASE_URL"
 - Neon 分支/PITR 的保留窗口以当前 Vercel/Neon 套餐为准；发布高风险迁移前手动创建分支。
 - 备份应加密复制到对象存储或密码管理器保护的位置；备份包含个人工作数据，不得公开。
 - 回收站任务保留至用户永久删除或账号删除；账号删除通过数据中心危险区二次确认执行，用户行级联清理其核心数据，审计动作保留无用户外键的记录。
+- `webhook_events` 中验签失败的请求保留 7 天（仅保存 IP 哈希、User-Agent、载荷摘要/哈希，不保存完整原文）；验签通过的交付记录保留 90 天。清理由每日日报 Cron 顺带执行。

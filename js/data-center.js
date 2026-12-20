@@ -81,7 +81,7 @@
       </section>
       <section class="card-soft data-section">
         <h3>导入恢复</h3>
-        <p>选择 <code>flowday-full-export-*.json</code>。默认按原 ID 合并/更新；替换模式会先清空当前账号的任务、工时、视图、日报和关联数据，需要二次确认。</p>
+        <p>选择 <code>flowday-full-export-*.json</code>。默认按稳定重映射 ID 合并/更新；替换模式会先清空当前账号的任务、工时、视图、日报、提醒和关联数据，需要二次确认。回收站状态、提醒与通知历史会恢复；已删除附件的元数据会跳过。附件二进制位于同一私有 Blob store，JSON 仅恢复元数据与对象引用，不复制文件内容。</p>
         <div class="import-controls">
           <input type="file" id="importFile" accept="application/json,.json">
           <label class="check-line"><input type="checkbox" id="importReplace"> 替换模式（先清空再恢复）</label>
