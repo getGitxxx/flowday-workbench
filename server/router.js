@@ -14,6 +14,11 @@ import tokensHandler from './routes/tokens/index.js';
 import tokenItemHandler from './routes/tokens/[id].js';
 import viewsHandler from './routes/views/index.js';
 import viewItemHandler from './routes/views/[id].js';
+import githubSearchHandler from './routes/github/search.js';
+import githubLinksHandler from './routes/github/links.js';
+import githubUnlinkHandler from './routes/github/unlink.js';
+import githubBranchHandler from './routes/github/branch.js';
+import githubWebhookHandler from './routes/webhooks/github.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -65,10 +70,20 @@ function resolveRoute(pathname) {
       return cronHealthHandler;
     case '/webhooks/generic':
       return genericWebhookHandler;
+    case '/webhooks/github':
+      return githubWebhookHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/search':
       return taskSearchHandler;
+    case '/github/search':
+      return githubSearchHandler;
+    case '/github/links':
+      return githubLinksHandler;
+    case '/github/unlink':
+      return githubUnlinkHandler;
+    case '/github/branch':
+      return githubBranchHandler;
     case '/tokens':
       return tokensHandler;
     case '/views':

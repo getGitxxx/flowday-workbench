@@ -2785,6 +2785,281 @@ body.bulk-mode .card-actions {
   cursor: not-allowed;
 }
 
+/* ---------------------- GitHub 关联面板 ---------------------- */
+
+.github-panel {
+  margin-top: 2px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.gh-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.gh-eyebrow {
+  margin: 0 0 4px;
+  color: var(--muted-light);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+}
+
+.github-panel h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 520;
+}
+
+.gh-repo-field {
+  display: grid;
+  gap: 4px;
+  min-width: 220px;
+}
+
+.gh-repo-field label {
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.gh-repo-field input,
+.gh-search-form input {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.58);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.gh-links {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.gh-empty,
+.gh-result-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 13px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.gh-empty.is-error {
+  border-style: solid;
+  color: #8a4b35;
+  background: rgba(255, 236, 224, 0.5);
+}
+
+.gh-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.44);
+}
+
+.gh-link-main {
+  min-width: 0;
+}
+
+.gh-link-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gh-link-top a {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-link-top a:hover {
+  text-decoration: underline;
+}
+
+.gh-type-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 21px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: rgba(17, 21, 15, 0.08);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.gh-link-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 5px;
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.gh-state-dot {
+  color: var(--muted);
+}
+
+.gh-state-dot.is-open {
+  color: #47751f;
+}
+
+.gh-state-dot.is-merged {
+  color: #6d4a8a;
+}
+
+.gh-state-dot.is-closed {
+  color: #8a5148;
+}
+
+.gh-unlink-button {
+  flex: 0 0 auto;
+  min-height: 31px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gh-unlink-button:hover {
+  color: var(--ink);
+  background: rgba(17, 21, 15, 0.06);
+}
+
+.gh-search-form {
+  display: flex;
+  gap: 8px;
+}
+
+.gh-search-button,
+.gh-link-button {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  background: #151914;
+  color: #f5f7ef;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.gh-search-button {
+  padding: 0 16px;
+}
+
+.gh-results {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.gh-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: rgba(216, 247, 90, 0.14);
+}
+
+.gh-result-main {
+  min-width: 0;
+}
+
+.gh-result-main p {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 530;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-result-main span {
+  color: var(--muted-light);
+  font-size: 10px;
+}
+
+.gh-link-button {
+  min-height: 31px;
+  padding: 0 13px;
+}
+
+.gh-message {
+  min-height: 18px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.gh-message[data-tone='error'] {
+  color: #8a4b35;
+}
+
+.gh-message[data-tone='success'] {
+  color: #4d681d;
+}
+
+.gh-write-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.gh-text-button,
+.gh-text-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.gh-text-button:hover,
+.gh-text-link:hover {
+  text-decoration: underline;
+}
+
+.gh-text-button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 @media (max-width: 560px) {
   .shortcut-grid {
     grid-template-columns: 112px minmax(0, 1fr);
@@ -2793,6 +3068,27 @@ body.bulk-mode .card-actions {
 
   .shortcut-grid > span {
     font-size: 12px;
+  }
+
+  .gh-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .gh-repo-field {
+    min-width: 0;
+  }
+
+  .gh-search-form {
+    flex-direction: column;
+  }
+
+  .gh-search-button {
+    min-height: 40px;
+  }
+
+  .gh-link-row {
+    align-items: flex-start;
   }
 }
 
