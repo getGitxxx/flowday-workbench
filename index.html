@@ -204,6 +204,7 @@
       <div class="view-bar-actions">
         <button class="view-bar-button" id="saveViewButton" type="button">保存当前视图</button>
         <button class="view-bar-button" id="bulkModeButton" type="button" aria-pressed="false">批量选择</button>
+        <button class="view-bar-button" id="keyboardHelpButton" type="button" aria-haspopup="dialog">快捷键</button>
       </div>
     </div>
 
@@ -233,6 +234,7 @@
           <input id="bulkTags" type="text" placeholder="#标签" autocomplete="off">
         </label>
         <button class="bulk-action" id="bulkApplyButton" type="button">应用</button>
+        <button class="bulk-quiet" id="bulkUndoButton" type="button" disabled>撤销上次</button>
         <button class="bulk-quiet" id="bulkArchiveButton" type="button">归档</button>
         <button class="bulk-quiet" id="bulkClearButton" type="button">清除选择</button>
         <button class="bulk-quiet" id="bulkExitButton" type="button">退出</button>
@@ -240,6 +242,30 @@
     </div>
 
     <input class="visually-hidden" id="importFileInput" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true">
+
+    <dialog class="task-dialog shortcuts-dialog" id="keyboardHelpDialog" aria-labelledby="shortcutsTitle">
+      <div class="dialog-panel">
+        <div class="dialog-top">
+          <p class="dialog-eyebrow">KEYBOARD FLOW</p>
+          <button class="icon-btn" id="closeShortcutsButton" type="button" aria-label="关闭快捷键帮助">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <h2 id="shortcutsTitle">键盘快捷键</h2>
+        <div class="shortcut-grid">
+          <div><kbd>Ctrl</kbd><kbd>K</kbd></div><span>打开命令面板与快速捕获</span>
+          <div><kbd>/</kbd></div><span>聚焦搜索</span>
+          <div><kbd>j</kbd><kbd>k</kbd></div><span>在可见任务间上下移动焦点</span>
+          <div><kbd>e</kbd></div><span>编辑当前任务</span>
+          <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></div><span>移到待办 / 进行中 / 已完成</span>
+          <div><kbd>x</kbd></div><span>选择当前任务并进入批量模式</span>
+          <div><kbd>?</kbd></div><span>打开或关闭此帮助</span>
+          <div><kbd>Esc</kbd></div><span>关闭弹层或命令面板</span>
+        </div>
+      </div>
+    </dialog>
 
     <main class="board" id="board" aria-label="今日任务看板">
       <section class="column glass-panel" data-status="todo" aria-labelledby="column-title-todo">

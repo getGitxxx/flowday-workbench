@@ -72,6 +72,10 @@
   const bulkPriority = document.querySelector('#bulkPriority');
   const bulkDueDate = document.querySelector('#bulkDueDate');
   const bulkTags = document.querySelector('#bulkTags');
+  const bulkUndoButton = document.querySelector('#bulkUndoButton');
+  const keyboardHelpButton = document.querySelector('#keyboardHelpButton');
+  const keyboardHelpDialog = document.querySelector('#keyboardHelpDialog');
+  const closeShortcutsButton = document.querySelector('#closeShortcutsButton');
 
   const dialog = document.querySelector('#taskDialog');
   const taskForm = document.querySelector('#taskForm');
@@ -155,6 +159,7 @@
   let prefs = loadPrefs();
   let bulkMode = false;
   const selectedTaskIds = new Set();
+  const bulkHistory = [];
   let savedViews = [];
 
   /* ----------------------------- 基础工具 ----------------------------- */
@@ -964,6 +969,14 @@
 
     if (highlightId) {
       requestAnimationFrame(() => highlightCard(highlightId));
+    }
+
+    if (options.focusCardId) {
+      const focusId = options.focusCardId;
+      requestAnimationFrame(() => {
+        const card = findCardElement(focusId);
+        if (card && document.activeElement !== searchInput) card.focus();
+      });
     }
   }
 
@@ -2135,6 +2148,18 @@
       hideToast();
     }
 
+    if (
+      event.key === '?' &&
+      !typing &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      toggleShortcutsDialog();
+      return;
+    }
+
     const anyDialogOpen = document.querySelector('dialog[open]');
     const activeOutsideCards = document.activeElement !== document.body &&
       !document.activeElement?.closest?.('.task-card');
@@ -2177,6 +2202,7 @@
     if (event.key === 'x') {
       event.preventDefault();
       toggleTaskSelection(taskId);
+      requestAnimationFrame(() => findCardElement(taskId)?.focus());
     }
 
     if (['1', '2', '3'].includes(event.key)) {
@@ -2433,7 +2459,7 @@
     }
     persistTasks();
     sortTasks(prefs.sortMode);
-    render({ highlightId: task.id });
+    render({ highlightId: task.id, focusCardId: task.id });
     return task;
   }
 
@@ -2450,6 +2476,7 @@
 
     bulkBar.hidden = false;
     if (bulkSelectedCount) bulkSelectedCount.textContent = String(selectedTaskIds.size);
+    if (bulkUndoButton) bulkUndoButton.disabled = bulkHistory.length === 0;
     bulkModeButton?.classList.add('is-active');
     bulkModeButton?.setAttribute('aria-pressed', 'true');
 
@@ -2512,6 +2539,17 @@
     }
 
     const now = Date.now();
+    const snapshot = targets.map((task) => ({
+      id: task.id,
+      status: task.status,
+      completedAt: task.completedAt ?? null,
+      priority: task.priority,
+      dueDate: task.dueDate ?? null,
+      tags: Array.isArray(task.tags) ? [...task.tags] : [],
+      archived: Boolean(task.archived),
+      archivedAt: task.archivedAt ?? null
+    }));
+
     targets.forEach((task) => {
       if (changes.status && STATUSES.includes(changes.status)) {
         task.status = changes.status;
@@ -2538,16 +2576,55 @@
       task.updatedAt = now;
     });
 
+    bulkHistory.push({ changes: { ...changes }, items: snapshot, at: now });
+    if (bulkHistory.length > 10) bulkHistory.shift();
+
     persistTasks();
     sortTasks(prefs.sortMode);
     render();
     renderArchiveList();
-    showToast(`已更新 ${targets.length} 项任务`, '完成', () => setBulkMode(false), 4200);
+    updateBulkBar();
+    showToast(
+      `已更新 ${targets.length} 项任务`,
+      '撤销',
+      () => undoLastBulkChange(),
+      8000
+    );
 
     if (changes.archived) {
       selectedTaskIds.clear();
       updateBulkBar();
     }
+  }
+
+  function undoLastBulkChange() {
+    const operation = bulkHistory.pop();
+    if (!operation) {
+      updateBulkBar();
+      return;
+    }
+
+    const now = Date.now();
+    operation.items.forEach((previous) => {
+      const task = findTask(previous.id);
+      if (!task) return;
+      task.status = previous.status;
+      task.completedAt = previous.completedAt;
+      task.priority = previous.priority;
+      task.dueDate = previous.dueDate;
+      task.tags = [...previous.tags];
+      task.archived = previous.archived;
+      task.archivedAt = previous.archivedAt;
+      task.updatedAt = now;
+      selectedTaskIds.add(task.id);
+    });
+
+    persistTasks();
+    sortTasks(prefs.sortMode);
+    render();
+    renderArchiveList();
+    updateBulkBar();
+    showToast(`已撤销 ${operation.items.length} 项批量修改`);
   }
 
   bulkModeButton?.addEventListener('click', () => setBulkMode(!bulkMode));
@@ -2556,6 +2633,7 @@
     selectedTaskIds.clear();
     updateBulkBar();
   });
+  bulkUndoButton?.addEventListener('click', () => undoLastBulkChange());
   document.querySelectorAll('[data-bulk-status]').forEach((button) => {
     button.addEventListener('click', () => applyBulkChanges({ status: button.dataset.bulkStatus }));
   });
@@ -2713,6 +2791,19 @@
     readUrlState();
     sortTasks(prefs.sortMode);
     render();
+  });
+
+  function toggleShortcutsDialog(force) {
+    if (!keyboardHelpDialog) return;
+    const shouldOpen = typeof force === 'boolean' ? force : !keyboardHelpDialog.open;
+    if (shouldOpen && !keyboardHelpDialog.open) keyboardHelpDialog.showModal();
+    if (!shouldOpen && keyboardHelpDialog.open) keyboardHelpDialog.close();
+  }
+
+  keyboardHelpButton?.addEventListener('click', () => toggleShortcutsDialog(true));
+  closeShortcutsButton?.addEventListener('click', () => toggleShortcutsDialog(false));
+  keyboardHelpDialog?.addEventListener('click', (event) => {
+    if (event.target === keyboardHelpDialog) toggleShortcutsDialog(false);
   });
 
   window.FlowdayBoard = {

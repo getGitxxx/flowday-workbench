@@ -2745,6 +2745,60 @@ body.bulk-mode .card-actions {
   line-height: 1.65;
 }
 
+.shortcuts-dialog {
+  width: min(520px, calc(100vw - 28px));
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 13px 16px;
+  align-items: center;
+  margin-top: 20px;
+}
+
+.shortcut-grid > div {
+  display: flex;
+  gap: 5px;
+}
+
+.shortcut-grid kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 25px;
+  height: 25px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.shortcut-grid > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.bulk-quiet:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+@media (max-width: 560px) {
+  .shortcut-grid {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 10px 12px;
+  }
+
+  .shortcut-grid > span {
+    font-size: 12px;
+  }
+}
+
 @media (max-width: 899px) {
   .view-bar {
     align-items: flex-start;
