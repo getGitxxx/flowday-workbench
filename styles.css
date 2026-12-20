@@ -3774,7 +3774,18 @@ a.delivery-badge:hover {
   }
 
   .view-bar-actions {
-    align-self: flex-end;
+    align-self: stretch;
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+
+  .view-bar-actions::-webkit-scrollbar { display: none; }
+
+  .view-bar-button {
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 
   .bulk-bar {
