@@ -1,7 +1,7 @@
 import { requireUser } from '../../../lib/auth.js';
 import { sendJson, sendError, asyncHandler } from '../../../lib/http.js';
 import { query } from '../../../lib/db.js';
-import { rowToTask } from '../../../lib/tasks-repository.js';
+import { TASK_SUMMARY_COLUMNS, rowToTaskSummary } from '../../../lib/tasks-repository.js';
 
 const MAX_LIMIT = 50;
 
@@ -30,7 +30,7 @@ export default asyncHandler(async function searchTasks(req, res) {
 
   const result = await query(
     `
-      SELECT t.*,
+      SELECT ${TASK_SUMMARY_COLUMNS},
              ts_rank_cd(t.search_vector, websearch_to_tsquery('simple', $2)) AS rank
         FROM tasks t
        WHERE t.user_id = $1
@@ -91,7 +91,7 @@ export default asyncHandler(async function searchTasks(req, res) {
 
   return sendJson(res, 200, {
     query: rawQuery,
-    tasks: result.rows.map(rowToTask),
+    tasks: result.rows.map(rowToTaskSummary),
     externalObjects: external.rows
   });
 });

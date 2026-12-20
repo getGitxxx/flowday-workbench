@@ -615,6 +615,9 @@
       archivedAt,
       markdown: typeof raw.markdown === 'string' ? raw.markdown : '',
       checklist: Array.isArray(raw.checklist) ? raw.checklist : [],
+      // Persisted tasks from older clients contain full details. Only an
+      // explicit false from summary sync means markdown/checklist are placeholders.
+      detailsLoaded: raw.detailsLoaded !== false,
       source: raw.source && typeof raw.source === 'object' ? raw.source : null
     };
   }
@@ -1246,7 +1249,7 @@
     modalCloseTimers.set(modal, timer);
   }
 
-  function saveDialogTask(event) {
+  async function saveDialogTask(event) {
     event.preventDefault();
 
     const title = titleInput.value.trim();
@@ -1257,15 +1260,54 @@
       return;
     }
 
-    const note = noteInput.value.trim().slice(0, 220);
-    const markdown = document.querySelector('#taskMarkdownInput')?.value || '';
-    let checklist = [];
-    try {
-      const parsedChecklist = JSON.parse(document.querySelector('#taskChecklistInput')?.value || '[]');
-      if (Array.isArray(parsedChecklist)) checklist = parsedChecklist;
-    } catch {
-      checklist = [];
+    const mode = dialog.dataset.mode || 'create';
+    let savedId = dialog.dataset.taskId || null;
+    let existingDetail = null;
+    let detailsReady = true;
+
+    // Summary sync omits markdown/checklist. Before saving an edit, join the
+    // in-flight detail request so empty placeholders cannot overwrite server data.
+    if (mode === 'edit' && savedId) {
+      const existing = findTask(savedId);
+      if (existing && existing.detailsLoaded !== true) {
+        try {
+          const detailed = await ensureTaskDetail(savedId);
+          existingDetail = detailed;
+          if (detailed) {
+            const markdownHidden = document.querySelector('#taskMarkdownInput');
+            const checklistHidden = document.querySelector('#taskChecklistInput');
+            if (markdownHidden) markdownHidden.value = detailed.markdown || '';
+            if (checklistHidden) {
+              checklistHidden.value = JSON.stringify(Array.isArray(detailed.checklist) ? detailed.checklist : []);
+            }
+          }
+        } catch {
+          detailsReady = false;
+        }
+      } else if (existing) {
+        existingDetail = existing;
+      }
     }
+
+    const note = noteInput.value.trim().slice(0, 220);
+    let markdown = existingDetail?.markdown;
+    if (markdown === undefined || markdown === null) {
+      markdown = document.querySelector('#taskMarkdownInput')?.value || '';
+    }
+    let checklist = Array.isArray(existingDetail?.checklist) ? existingDetail.checklist : null;
+    if (!checklist) {
+      try {
+        const parsedChecklist = JSON.parse(document.querySelector('#taskChecklistInput')?.value || '[]');
+        if (Array.isArray(parsedChecklist)) checklist = parsedChecklist;
+      } catch {
+        checklist = [];
+      }
+    }
+    if (!detailsReady && existingDetail) {
+      markdown = existingDetail.markdown;
+      checklist = existingDetail.checklist;
+    }
+
     const tags = normalizeTags(tagsInput.value);
     const dueDate = parseDateValue(dueDateInput.value) ? dueDateInput.value : null;
     const priority = ['low', 'normal', 'high'].includes(priorityInput.value)
@@ -1274,8 +1316,6 @@
 
     const statusInput = taskForm.querySelector('input[name="status"]:checked');
     const status = statusInput ? statusInput.value : 'todo';
-    const mode = dialog.dataset.mode || 'create';
-    let savedId = dialog.dataset.taskId || null;
 
     if (mode === 'edit' && savedId) {
       const task = findTask(savedId);
@@ -1283,9 +1323,15 @@
         const previousStatus = task.status;
         task.title = title.slice(0, 80);
         task.note = note;
-        task.markdown = markdown;
-        task.checklist = checklist;
-        task.detailsLoaded = true;
+        if (detailsReady) {
+          task.markdown = markdown;
+          task.checklist = checklist;
+          task.detailsLoaded = true;
+        } else {
+          // Detail GET failed. Keep the pending flag so sync omits large fields
+          // and the server preserves the stored markdown/checklist.
+          task.detailsLoaded = false;
+        }
         task.tags = tags;
         task.dueDate = dueDate;
         task.priority = priority;
@@ -2103,7 +2149,12 @@
 
   importFileInput.addEventListener('change', handleImportFileChange);
 
-  taskForm.addEventListener('submit', saveDialogTask);
+  taskForm.addEventListener('submit', (event) => {
+    saveDialogTask(event).catch((error) => {
+      window.console.error('save task failed', error);
+      showToast('保存失败，请重试；云端笔记内容不会被空内容覆盖。');
+    });
+  });
   titleInput.addEventListener('input', clearTitleError);
 
   cancelDialogButton.addEventListener('click', () => requestModalClose(dialog));
@@ -2445,26 +2496,44 @@
     }
   }
 
-  async function ensureTaskDetail(taskId, { force = false } = {}) {
+  const detailRequests = new Map();
+
+  function ensureTaskDetail(taskId, { force = false } = {}) {
     const existing = findTask(taskId);
-    if (!existing) return null;
-    if (!force && existing.detailsLoaded === true) return existing;
+    if (!existing) return Promise.resolve(null);
+    if (!force && existing.detailsLoaded === true) return Promise.resolve(existing);
+    if (detailRequests.has(taskId)) return detailRequests.get(taskId);
 
-    const response = await window.FlowdayAuth.request(
-      `/api/tasks/detail?id=${encodeURIComponent(taskId)}`
-    );
-    if (!response.ok) throw new Error(`任务详情加载失败（${response.status}）`);
+    const request = (async () => {
+      const response = await window.FlowdayAuth.request(
+        `/api/tasks/detail?id=${encodeURIComponent(taskId)}`
+      );
+      if (!response.ok) throw new Error(`任务详情加载失败（${response.status}）`);
+      const data = await response.json();
+      const detail = data.task;
+      const task = findTask(taskId);
+      if (!task || !detail) return detail || null;
+
+      task.markdown = detail.markdown || '';
+      task.checklist = Array.isArray(detail.checklist) ? detail.checklist : [];
+      task.detailsLoaded = true;
+      writeTasksToLocalStorage();
+      syncBaseline.set(task.id, taskSignature(task));
+      return task;
+    })().finally(() => {
+      detailRequests.delete(taskId);
+    });
+
+    detailRequests.set(taskId, request);
+    return request;
+  }
+
+  async function reloadTasksFromCloud() {
+    const response = await window.FlowdayAuth.request('/api/tasks/sync?summary=1');
+    if (!response.ok) throw new Error(`读取云端数据失败（${response.status}）`);
     const data = await response.json();
-    const detail = data.task;
-    const task = findTask(taskId);
-    if (!task || !detail) return detail || null;
-
-    task.markdown = detail.markdown || '';
-    task.checklist = Array.isArray(detail.checklist) ? detail.checklist : [];
-    task.detailsLoaded = true;
-    writeTasksToLocalStorage();
-    syncBaseline.set(task.id, taskSignature(task));
-    return task;
+    await applyRemoteTasks(data.tasks || []);
+    return data;
   }
 
   syncMergeButton?.addEventListener('click', async () => {
@@ -2907,6 +2976,7 @@
     openCreate: openCreateDialog,
     openEdit: openEditDialog,
     ensureTaskDetail,
+    reloadTasksFromCloud,
     getTasks: () => cloneTasks(tasks.filter((task) => !task.deletedAt)),
     focusSearch(query = '') {
       if (!searchInput) return;

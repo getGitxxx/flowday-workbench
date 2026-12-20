@@ -110,8 +110,14 @@
         method: 'POST',
         body: JSON.stringify({ ...parsed, mode: replace ? 'replace' : 'merge', confirm: replace })
       });
-      setMessage(`导入完成：${Object.entries(result.counts).map(([k, v]) => `${k} ${v}`).join(' · ')}`, 'success');
-      await window.FlowdayBoard?.syncNow?.();
+      setMessage(`导入完成：${Object.entries(result.counts).map(([k, v]) => `${k} ${v}`).join(' · ')}。正在从云端重新加载任务 ID…`, 'success');
+      // Import remaps IDs. Do not push the browser's old IDs immediately, or the
+      // pre-import tasks would be resurrected as duplicates.
+      if (window.FlowdayBoardActions?.reloadTasksFromCloud) {
+        await window.FlowdayBoardActions.reloadTasksFromCloud();
+      } else {
+        window.location.reload();
+      }
     } catch (error) {
       setMessage(error.message, 'error');
     } finally {

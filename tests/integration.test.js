@@ -523,7 +523,9 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
 
     const byFilename = await api(`/api/tasks/search?q=${encodeURIComponent('UNIQUE_FILENAME_ZEPHYR')}`);
     assert.equal(byFilename.status, 200);
-    assert.ok(byFilename.body.tasks.some((task) => task.id === 'integration-task-1'));
+    const filenameTask = byFilename.body.tasks.find((task) => task.id === 'integration-task-1');
+    assert.ok(filenameTask);
+    assert.equal(Object.prototype.hasOwnProperty.call(filenameTask, 'markdown'), false);
 
     const byContent = await api(`/api/tasks/search?q=${encodeURIComponent('UNIQUE_CONTENT_QUUX')}`);
     assert.equal(byContent.status, 200);
@@ -537,11 +539,7 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     const notificationId = crypto.randomUUID();
     const dedupeKey = `i5-dedupe-${stamp}`;
 
-    const response = await api('/api/data/import', {
-      method: 'POST',
-      body: JSON.stringify({
-        mode: 'merge',
-        data: {
+    const importData = {
           tasks: [{
             id: taskId,
             title: 'I5_IMPORTED_DELETED_TASK',
@@ -549,6 +547,12 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
             createdAt: new Date(stamp).toISOString(),
             updatedAt: new Date(stamp).toISOString(),
             deleted_at: new Date(stamp + 1000).toISOString()
+          }, {
+            id: `${taskId}-active`,
+            title: 'I5_IMPORTED_ACTIVE_TASK',
+            status: 'doing',
+            createdAt: new Date(stamp).toISOString(),
+            updatedAt: new Date(stamp).toISOString()
           }],
           reminders: [{
             id: reminderId,
@@ -578,9 +582,19 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
             pathname: 'deleted/path.txt',
             url: 'https://example.test/deleted.txt',
             deleted_at: new Date(stamp).toISOString()
+          }],
+          dailyReports: [{
+            report_date: '2099-01-02',
+            content_md: `[任务链接](/?task=${taskId})`,
+            generated_data: { taskIds: [taskId], count: 1 },
+            edited: false,
+            created_at: new Date(stamp).toISOString()
           }]
-        }
-      })
+    };
+
+    const response = await api('/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'merge', data: importData })
     });
 
     assert.equal(response.status, 200);
@@ -610,6 +624,41 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
       [ownerId, `import:${ownerId}:${dedupeKey}`]
     );
     assert.equal(notification.rowCount, 1);
+
+    const importedReport = await query(
+      `SELECT content_md, generated_data FROM daily_reports
+        WHERE user_id=$1 AND report_date='2099-01-02'`,
+      [ownerId]
+    );
+    assert.equal(importedReport.rowCount, 1);
+    const mappedTaskId = task.rows[0].id;
+    assert.match(importedReport.rows[0].content_md, new RegExp(`task=${mappedTaskId}`));
+    assert.doesNotMatch(importedReport.rows[0].content_md, new RegExp(`task=${taskId}(?![\\w-])`));
+    assert.deepEqual(importedReport.rows[0].generated_data.taskIds, [mappedTaskId]);
+
+    // Replace mode must clean child tables without assuming user_id on links.
+    const replace = await api('/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'replace', confirm: true, data: importData })
+    });
+    assert.equal(replace.status, 200);
+    assert.equal(replace.body.counts.tasksDeletedState >= 1, true);
+
+    const totalTasks = await query(`SELECT count(*)::int count FROM tasks WHERE user_id=$1`, [ownerId]);
+    assert.equal(totalTasks.rows[0].count, 2);
+
+    // The corrected browser reloads summary IDs and echoes those, not old IDs.
+    const cloud = await api('/api/tasks/sync?summary=1');
+    assert.equal(cloud.status, 200);
+    assert.equal((cloud.body.tasks || []).length, 1);
+    const echo = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ summary: true, tasks: cloud.body.tasks, deletedIds: [] })
+    });
+    assert.equal(echo.status, 200);
+    assert.equal((echo.body.tasks || []).length, 1);
+    const afterEcho = await query(`SELECT count(*)::int count FROM tasks WHERE user_id=$1`, [ownerId]);
+    assert.equal(afterEcho.rows[0].count, 2);
   });
 
   test('I-10 daily focus rejects more than five tasks', async () => {

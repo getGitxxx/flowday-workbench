@@ -28,6 +28,34 @@ function mapUuid(userId, namespace, oldId) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function rewriteTaskLinks(markdown, taskIdMap) {
+  if (typeof markdown !== 'string' || taskIdMap.size === 0) return markdown;
+  let result = markdown;
+  for (const [oldId, newId] of taskIdMap) {
+    if (!oldId || oldId === newId) continue;
+    const pattern = new RegExp(`([?&]task=)${escapeRegExp(oldId)}(?=[&\\s)"'#]|$)`, 'g');
+    result = result.replace(pattern, `$1${newId}`);
+  }
+  return result;
+}
+
+function remapReportData(generatedData, taskIdMap) {
+  if (!generatedData || typeof generatedData !== 'object' || Array.isArray(generatedData)) {
+    return {};
+  }
+  if (!Array.isArray(generatedData.taskIds)) return generatedData;
+  return {
+    ...generatedData,
+    taskIds: [...new Set(
+      generatedData.taskIds.map((id) => taskIdMap.get(String(id))).filter(Boolean)
+    )]
+  };
+}
+
 export default asyncHandler(async function fullImport(req, res) {
   const user = await requireUser(req, res);
   if (!user) return;
@@ -159,9 +187,17 @@ export default asyncHandler(async function fullImport(req, res) {
     };
 
     if (mode === 'replace') {
+      // task_external_links is keyed only by task/external object and has no
+      // user_id column; remove links through the owned task set first.
+      await client.query(
+        `DELETE FROM task_external_links
+          WHERE task_id IN (SELECT id FROM tasks WHERE user_id=$1)`,
+        [user.id]
+      );
+
       const tables = [
         'notifications', 'reminders', 'inbox_events', 'attachments', 'time_entries',
-        'task_external_links', 'task_events', 'tasks', 'external_objects',
+        'task_events', 'tasks', 'external_objects',
         'daily_reports', 'daily_plans', 'saved_views', 'metric_snapshots'
       ];
       for (const table of tables) {
@@ -301,14 +337,16 @@ export default asyncHandler(async function fullImport(req, res) {
 
     for (const report of reports) {
       if (!report.report_date || typeof report.content_md !== 'string') continue;
+      const remappedContent = rewriteTaskLinks(report.content_md, taskIdMap).slice(0, 100000);
+      const remappedData = remapReportData(report.generated_data, taskIdMap);
       await client.query(
         `INSERT INTO daily_reports (user_id,report_date,content_md,generated_data,edited,created_at,updated_at)
          VALUES ($1,$2::date,$3,$4::jsonb,$5,$6,$7)
          ON CONFLICT (user_id,report_date) DO UPDATE SET
            content_md=EXCLUDED.content_md,generated_data=EXCLUDED.generated_data,edited=EXCLUDED.edited`,
         [
-          user.id, String(report.report_date).slice(0, 10), report.content_md.slice(0, 100000),
-          JSON.stringify(report.generated_data || {}), Boolean(report.edited),
+          user.id, String(report.report_date).slice(0, 10), remappedContent,
+          JSON.stringify(remappedData), Boolean(report.edited),
           dateOrNow(report.created_at), new Date()
         ]
       );
@@ -325,15 +363,18 @@ export default asyncHandler(async function fullImport(req, res) {
       if (!mappedAttachmentId || !mappedTaskId) continue;
       await client.query(
         `INSERT INTO attachments
-           (id,task_id,user_id,filename,mime_type,size_bytes,storage_provider,pathname,url,created_at,deleted_at)
+           (id,task_id,user_id,filename,mime_type,size_bytes,storage_provider,pathname,url,created_at,search_text)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-         ON CONFLICT (id) DO UPDATE SET deleted_at=EXCLUDED.deleted_at`,
+         ON CONFLICT (id) DO UPDATE SET
+           filename=EXCLUDED.filename,
+           search_text=EXCLUDED.search_text,
+           deleted_at=NULL`,
         [
           mappedAttachmentId, mappedTaskId, user.id, String(attachment.filename || 'file'),
           String(attachment.mime_type || 'application/octet-stream'), Number(attachment.size_bytes) || 0,
           attachment.storage_provider || 'vercel_blob', attachment.pathname || null,
           attachment.url || null, dateOrNow(attachment.created_at),
-          attachment.deleted_at ? dateOrNow(attachment.deleted_at) : null
+          typeof attachment.search_text === 'string' ? attachment.search_text.slice(0, 200_000) : null
         ]
       );
       counts.attachments += 1;
@@ -367,7 +408,7 @@ export default asyncHandler(async function fullImport(req, res) {
       const mappedReminderId = reminderIdMap.get(reminder.id);
       if (!mappedReminderId || !reminder.remind_at) continue;
       const mappedTaskId = taskIdMap.get(reminder.task_id) || null;
-      await client.query(
+      const inserted = await client.query(
         `INSERT INTO reminders
            (id,user_id,task_id,kind,remind_at,status,snoozed_until,channel,payload,created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
@@ -383,14 +424,14 @@ export default asyncHandler(async function fullImport(req, res) {
           dateOrNow(reminder.created_at)
         ]
       );
-      counts.reminders += 1;
+      if (inserted.rowCount > 0) counts.reminders += 1;
     }
 
     for (const notification of notifications) {
       const mappedNotificationId = notificationIdMap.get(notification.id);
       if (!mappedNotificationId || !notification.dedupe_key) continue;
       const mappedReminderId = reminderIdMap.get(notification.reminder_id) || null;
-      await client.query(
+      const inserted = await client.query(
         `INSERT INTO notifications
            (id,user_id,reminder_id,channel,destination,title,body,status,dedupe_key,
             payload,attempts,error,sent_at,read_at,created_at)
@@ -411,7 +452,7 @@ export default asyncHandler(async function fullImport(req, res) {
           dateOrNow(notification.created_at)
         ]
       );
-      counts.notifications += 1;
+      if (inserted.rowCount > 0) counts.notifications += 1;
     }
 
     for (const snapshot of metrics) {
