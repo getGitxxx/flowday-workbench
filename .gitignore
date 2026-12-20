@@ -1,0 +1,9 @@
+# 本地预览与平台生成文件
+.screenshots/
+.trae-html-share-packages/
+.vercel/
+
+# 依赖与日志
+node_modules/
+*.log
+.DS_Store

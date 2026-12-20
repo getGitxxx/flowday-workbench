@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e8f0e8">
+  <title>Flowday · 今日工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='20' fill='%2311150f'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%23d8f75a'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500;600&family=Noto+Sans+SC:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#board">跳到任务看板</a>
+
+  <div class="atmosphere" aria-hidden="true">
+    <span class="orb orb-mist"></span>
+    <span class="orb orb-mint"></span>
+    <span class="orb orb-light"></span>
+    <span class="grain"></span>
+  </div>
+
+  <div class="shell">
+    <header class="hero glass-panel">
+      <div class="hero-topline">
+        <div class="brand" aria-label="Flowday 个人工作台">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">Flowday</span>
+          <span class="brand-divider" aria-hidden="true"></span>
+          <span class="brand-caption">个人工作台</span>
+        </div>
+
+        <div class="hero-actions">
+          <time class="date-pill" id="todayDate">正在读取日期</time>
+          <button class="btn btn-primary" type="button" data-add="todo">
+            <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span>新建任务</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>TODAY&rsquo;S FOCUS</p>
+          <h1>让今天的每件事，<br>都有清晰的位置。</h1>
+          <p class="hero-summary" id="summaryText">正在整理今日任务…</p>
+        </div>
+
+        <section class="progress-block" aria-labelledby="progressHeading">
+          <div class="progress-meta">
+            <h2 id="progressHeading">今日完成度</h2>
+            <p class="progress-fraction" id="fractionText">0 / 0</p>
+          </div>
+
+          <div class="progress-number" aria-hidden="true">
+            <span id="percentNumber">0</span><span class="percent-sign">%</span>
+          </div>
+
+          <div
+            class="segments"
+            id="segments"
+            role="progressbar"
+            aria-label="今日任务完成进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-valuetext="0%">
+          </div>
+
+          <div class="progress-legend" aria-label="各状态任务数量">
+            <span class="legend-item">
+              <span class="legend-dot" data-status-dot="todo" aria-hidden="true"></span>
+              待办 <b id="legendTodo">0</b>
+            </span>
+            <span class="legend-item">
+              <span class="legend-dot" data-status-dot="doing" aria-hidden="true"></span>
+              进行中 <b id="legendDoing">0</b>
+            </span>
+            <span class="legend-item">
+              <span class="legend-dot" data-status-dot="done" aria-hidden="true"></span>
+              已完成 <b id="legendDone">0</b>
+            </span>
+          </div>
+        </section>
+      </div>
+    </header>
+
+    <section class="toolbar glass-panel" aria-label="任务搜索、筛选、排序与数据管理">
+      <div class="search-field">
+        <svg class="icon icon-sm search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="9" cy="9" r="5.2" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M13.1 13.1L16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="搜索标题、备注或标签"
+          autocomplete="off"
+          aria-label="搜索任务">
+        <button class="icon-btn search-clear" id="clearSearchButton" type="button" aria-label="清空搜索" hidden>
+          <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="filter-chips" role="group" aria-label="快捷筛选">
+        <button class="filter-chip is-active" type="button" data-filter="all" aria-pressed="true">
+          全部 <span id="filterCountAll">0</span>
+        </button>
+        <button class="filter-chip" type="button" data-filter="due" aria-pressed="false">
+          到期 <span id="filterCountDue">0</span>
+        </button>
+        <button class="filter-chip" type="button" data-filter="high" aria-pressed="false">
+          高优先级 <span id="filterCountHigh">0</span>
+        </button>
+      </div>
+
+      <div class="toolbar-controls">
+        <label class="sort-field">
+          <span>排序</span>
+          <span class="select-wrap">
+            <select id="sortSelect" aria-label="任务排序方式">
+              <option value="manual">手动顺序</option>
+              <option value="priority">优先级优先</option>
+              <option value="due">截止日期</option>
+              <option value="created">最新创建</option>
+            </select>
+            <svg class="select-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </label>
+
+        <div class="menu-wrap">
+          <button
+            class="data-menu-button"
+            id="dataMenuButton"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="dataMenu">
+            <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 3v9.5m0 0l-3.2-3.2M10 12.5l3.2-3.2M4 15.5h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            数据
+          </button>
+
+          <div class="menu" id="dataMenu" role="menu" aria-labelledby="dataMenuButton" aria-label="导入、导出与归档" hidden>
+            <button class="menu-item" type="button" role="menuitem" data-action="export-json">导出 JSON 备份</button>
+            <button class="menu-item" type="button" role="menuitem" data-action="export-csv">导出 CSV 表格</button>
+            <div class="menu-separator" aria-hidden="true"></div>
+            <button class="menu-item" type="button" role="menuitem" data-action="import-merge">导入并合并</button>
+            <button class="menu-item" type="button" role="menuitem" data-action="import-replace">导入并替换全部</button>
+            <div class="menu-separator" aria-hidden="true"></div>
+            <button class="menu-item" type="button" role="menuitem" data-action="archive-done">归档全部已完成</button>
+            <button class="menu-item" type="button" role="menuitem" data-action="open-archive">打开归档箱</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <input class="visually-hidden" id="importFileInput" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true">
+
+    <main class="board" id="board" aria-label="今日任务看板">
+      <section class="column glass-panel" data-status="todo" aria-labelledby="column-title-todo">
+        <header class="column-head">
+          <div class="column-heading">
+            <span class="column-dot" aria-hidden="true"></span>
+            <h2 id="column-title-todo">待办</h2>
+            <span class="column-count" id="count-todo">00</span>
+          </div>
+          <span class="column-code" aria-hidden="true">01</span>
+        </header>
+
+        <div class="list-wrap">
+          <div class="card-list" id="list-todo" data-status-list="todo" aria-label="待办任务列表"></div>
+          <div class="empty-state" id="empty-todo">
+            <span>暂无待办<br>从下方添加第一条</span>
+          </div>
+        </div>
+
+        <button class="column-add" type="button" data-add="todo">
+          <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          新建待办
+        </button>
+      </section>
+
+      <section class="column glass-panel" data-status="doing" aria-labelledby="column-title-doing">
+        <header class="column-head">
+          <div class="column-heading">
+            <span class="column-dot" aria-hidden="true"></span>
+            <h2 id="column-title-doing">进行中</h2>
+            <span class="column-count" id="count-doing">00</span>
+          </div>
+          <span class="column-code" aria-hidden="true">02</span>
+        </header>
+
+        <div class="list-wrap">
+          <div class="card-list" id="list-doing" data-status-list="doing" aria-label="进行中的任务列表"></div>
+          <div class="empty-state" id="empty-doing">
+            <span>还没有开始的任务<br>拖一张卡片到这里</span>
+          </div>
+        </div>
+
+        <button class="column-add" type="button" data-add="doing">
+          <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          新建进行中
+        </button>
+      </section>
+
+      <section class="column glass-panel" data-status="done" aria-labelledby="column-title-done">
+        <header class="column-head">
+          <div class="column-heading">
+            <span class="column-dot" aria-hidden="true"></span>
+            <h2 id="column-title-done">已完成</h2>
+            <span class="column-count" id="count-done">00</span>
+          </div>
+          <span class="column-code" aria-hidden="true">03</span>
+        </header>
+
+        <div class="list-wrap">
+          <div class="card-list" id="list-done" data-status-list="done" aria-label="已完成任务列表"></div>
+          <div class="empty-state" id="empty-done">
+            <span>完成的事情会停在这里<br>继续保持节奏</span>
+          </div>
+        </div>
+
+        <button class="column-add" type="button" data-add="done">
+          <svg class="icon icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          新建已完成
+        </button>
+      </section>
+    </main>
+
+    <footer class="page-footer">
+      <span id="storageNote">数据仅保存在当前浏览器，刷新不会丢失。</span>
+      <span class="footer-hint">拖拽调整状态与顺序 · 按 / 搜索 · 双击卡片编辑</span>
+    </footer>
+  </div>
+
+  <dialog class="task-dialog" id="taskDialog" aria-labelledby="dialogTitle">
+    <form class="dialog-panel" id="taskForm" novalidate>
+      <div class="dialog-top">
+        <p class="dialog-eyebrow" id="dialogEyebrow">新建任务</p>
+        <button class="icon-btn dialog-close" id="closeDialogButton" type="button" aria-label="关闭编辑窗口">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <h2 class="dialog-title" id="dialogTitle">记下接下来要做的事</h2>
+
+      <div class="field">
+        <label for="taskTitle">任务标题</label>
+        <input
+          id="taskTitle"
+          name="title"
+          type="text"
+          maxlength="80"
+          autocomplete="off"
+          placeholder="例如：完成本周设计评审"
+          aria-describedby="titleError"
+          required>
+        <p class="field-error" id="titleError" hidden>请先填写任务标题。</p>
+      </div>
+
+      <div class="field">
+        <label for="taskNote">备注 <span class="label-optional">可选</span></label>
+        <textarea
+          id="taskNote"
+          name="note"
+          rows="3"
+          maxlength="220"
+          placeholder="补充一点上下文、目标或下一步…"></textarea>
+      </div>
+
+      <div class="field">
+        <label for="taskTags">标签 <span class="label-optional">用逗号分隔</span></label>
+        <input
+          id="taskTags"
+          name="tags"
+          type="text"
+          maxlength="80"
+          autocomplete="off"
+          placeholder="例如：设计, 本周重点">
+      </div>
+
+      <div class="field-grid">
+        <div class="field">
+          <label for="taskDueDate">截止日期</label>
+          <input id="taskDueDate" name="dueDate" type="date">
+        </div>
+
+        <div class="field">
+          <label for="taskPriority">优先级</label>
+          <span class="select-wrap select-wrap-full">
+            <select id="taskPriority" name="priority">
+              <option value="low">低优先级</option>
+              <option value="normal" selected>中优先级</option>
+              <option value="high">高优先级</option>
+            </select>
+            <svg class="select-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+
+      <fieldset class="field status-field">
+        <legend>当前状态</legend>
+        <div class="segmented" id="statusPicker">
+          <label>
+            <input type="radio" name="status" value="todo">
+            <span>待办</span>
+          </label>
+          <label>
+            <input type="radio" name="status" value="doing">
+            <span>进行中</span>
+          </label>
+          <label>
+            <input type="radio" name="status" value="done">
+            <span>已完成</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="cancelDialogButton" type="button">取消</button>
+        <button class="btn btn-primary" id="saveTaskButton" type="submit">添加任务</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="task-dialog archive-dialog" id="archiveDialog" aria-labelledby="archiveDialogTitle">
+    <div class="dialog-panel">
+      <div class="dialog-top">
+        <p class="dialog-eyebrow">Archive</p>
+        <button class="icon-btn dialog-close" id="closeArchiveButton" type="button" aria-label="关闭归档箱">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <h2 class="dialog-title" id="archiveDialogTitle">归档箱</h2>
+      <p class="archive-summary" id="archiveSummary">归档任务会从看板隐藏，但仍保留在本地备份中。</p>
+
+      <div class="archive-list" id="archiveList"></div>
+
+      <div class="dialog-actions archive-actions">
+        <button class="btn btn-quiet" id="restoreAllArchiveButton" type="button">全部恢复</button>
+        <button class="btn btn-primary" id="doneArchiveButton" type="button">完成</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span class="toast-message" id="toastMessage"></span>
+    <button class="undo-button" id="undoDeleteButton" type="button">撤销</button>
+  </div>
+
+  <noscript>
+    <p class="noscript-message">这个工作台需要启用 JavaScript 才能管理任务。</p>
+  </noscript>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
