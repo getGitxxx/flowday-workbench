@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Flowday">
+  <defs>
+    <linearGradient id="bg" x1="72" y1="40" x2="440" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#20291d"/>
+      <stop offset="1" stop-color="#0e130d"/>
+    </linearGradient>
+    <linearGradient id="lime" x1="142" y1="120" x2="374" y2="398" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e4ff70"/>
+      <stop offset="1" stop-color="#bfe238"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="124" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="126" fill="none" stroke="rgba(216,247,90,.22)" stroke-width="18"/>
+  <path d="M154 263.5l66 66.5 138-151" fill="none" stroke="url(#lime)" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="386" cy="132" r="24" fill="#d8f75a"/>
+</svg>

@@ -4,6 +4,8 @@
   const state = {
     date: localDate(),
     tab: 'plan',
+    period: 'day',
+    periodMeta: null,
     plan: null,
     timeData: { entries: [], totalMinutes: 0, active: null },
     report: null,
@@ -26,6 +28,28 @@
     const date = new Date(`${dateString}T12:00:00`);
     date.setDate(date.getDate() + delta);
     return localDate(date);
+  }
+
+  function shiftMonth(dateString, delta) {
+    const [year, month, day] = dateString.split('-').map(Number);
+    const date = new Date(year, month - 1 + delta, Math.min(day, 28), 12);
+    return localDate(date);
+  }
+
+  function shiftAnchor(dateString, direction) {
+    if (state.tab === 'report' && state.period === 'week') {
+      return shiftDate(dateString, direction * 7);
+    }
+    if (state.tab === 'report' && state.period === 'month') {
+      return shiftMonth(dateString, direction);
+    }
+    return shiftDate(dateString, direction);
+  }
+
+  function periodLabel() {
+    if (state.period === 'week') return '周报';
+    if (state.period === 'month') return '月报';
+    return '日报';
   }
 
   function formatMinutes(minutes) {
@@ -106,8 +130,8 @@
 
     dialog.querySelector('#dailyClose').addEventListener('click', closeDialog);
     dialog.addEventListener('click', (event) => { if (event.target === dialog) closeDialog(); });
-    dialog.querySelector('#dayPrev').addEventListener('click', () => changeDate(shiftDate(state.date, -1)));
-    dialog.querySelector('#dayNext').addEventListener('click', () => changeDate(shiftDate(state.date, 1)));
+    dialog.querySelector('#dayPrev').addEventListener('click', () => changeDate(shiftAnchor(state.date, -1)));
+    dialog.querySelector('#dayNext').addEventListener('click', () => changeDate(shiftAnchor(state.date, 1)));
     dialog.querySelector('#dailyDate').addEventListener('change', (event) => {
       if (event.target.value) changeDate(event.target.value);
     });
@@ -415,12 +439,31 @@
   }
 
   async function loadReport() {
-    setMessage('加载日报…');
+    const label = periodLabel();
+    setMessage(`加载${label}…`);
     try {
-      const data = await request(`/api/reports/daily?date=${state.date}`);
-      state.report = data.report;
+      if (state.period === 'day') {
+        const data = await request(`/api/reports/daily?date=${state.date}`);
+        state.report = data.report;
+        state.periodMeta = { periodStart: state.date, periodEnd: state.date };
+      } else {
+        const params = new URLSearchParams({ period: state.period, date: state.date });
+        const data = await request(`/api/reports/period?${params}`);
+        state.report = data.report;
+        state.periodMeta = {
+          periodStart: data.periodStart,
+          periodEnd: data.periodEnd
+        };
+        if (data.periodStart) {
+          state.date = data.periodStart;
+          const dateInput = dialog?.querySelector('#dailyDate');
+          if (dateInput) dateInput.value = data.periodStart;
+        }
+      }
       renderReport();
-      setMessage(state.report ? (state.report.edited ? '已加载手动编辑版本。' : '已加载自动生成版本。') : '尚未生成，点击“生成日报”汇总当天事实。');
+      setMessage(state.report
+        ? (state.report.edited ? '已加载手动编辑版本。' : '已加载自动生成版本。')
+        : `尚未生成，点击“生成${label}”汇总周期事实。`);
     } catch (error) {
       setMessage(error.message, 'error');
     }
@@ -431,10 +474,23 @@
     const content = report?.contentMd || '';
     const body = dialog.querySelector('#dailyBody');
 
+    const label = periodLabel();
+    const range = state.period === 'day'
+      ? state.date
+      : `${state.periodMeta?.periodStart || state.date} ~ ${state.periodMeta?.periodEnd || '…'}`;
+
     body.innerHTML = `
       <section class="report-layout">
+        <div class="report-period-bar">
+          <div class="period-switch" role="group" aria-label="报告周期">
+            <button type="button" data-period="day" class="${state.period === 'day' ? 'active' : ''}">日报</button>
+            <button type="button" data-period="week" class="${state.period === 'week' ? 'active' : ''}">周报</button>
+            <button type="button" data-period="month" class="${state.period === 'month' ? 'active' : ''}">月报</button>
+          </div>
+          <span class="report-range">${escapeHtml(range)}</span>
+        </div>
         <div class="report-toolbar">
-          <button type="button" class="primary" id="generateReport">${report ? '重新生成' : '生成日报'}</button>
+          <button type="button" class="primary" id="generateReport">${report ? '重新生成' : `生成${label}`}</button>
           <button type="button" id="saveReport">保存编辑</button>
           <button type="button" id="previewReport">预览</button>
           <button type="button" id="copyReport">复制 Markdown</button>
@@ -452,6 +508,16 @@
     const editor = body.querySelector('#reportEditor');
     const preview = body.querySelector('#reportPreview');
     let previewing = false;
+
+    body.querySelector('.period-switch').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-period]');
+      if (!button || button.dataset.period === state.period) return;
+      state.period = button.dataset.period;
+      state.report = null;
+      state.periodMeta = null;
+      renderReport();
+      await loadReport();
+    });
 
     body.querySelector('#generateReport').addEventListener('click', generateReport);
     body.querySelector('#saveReport').addEventListener('click', saveReport);
@@ -479,14 +545,16 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `flowday-daily-${state.date}.md`;
+      const fileScope = state.period === 'day'
+        ? state.date
+        : `${state.periodMeta?.periodStart || state.date}_${state.periodMeta?.periodEnd || ''}`;
+      a.download = `flowday-${state.period}-report-${fileScope}.md`;
       a.click();
       URL.revokeObjectURL(url);
     });
   }
 
   async function generateReport() {
-    const editor = dialog.querySelector('#reportEditor');
     const hasManualEdits = state.report?.edited;
     if (hasManualEdits && !window.confirm('重新生成会覆盖当前手动编辑内容，确定继续？')) return;
 
@@ -494,13 +562,30 @@
     button.disabled = true;
     setMessage('正在聚合任务、交付和工时…');
     try {
-      const data = await request('/api/reports/daily', {
-        method: 'POST',
-        body: JSON.stringify({ date: state.date, force: Boolean(hasManualEdits) })
-      });
+      let data;
+      if (state.period === 'day') {
+        data = await request('/api/reports/daily', {
+          method: 'POST',
+          body: JSON.stringify({ date: state.date, force: Boolean(hasManualEdits) })
+        });
+      } else {
+        data = await request('/api/reports/period', {
+          method: 'POST',
+          body: JSON.stringify({
+            period: state.period,
+            date: state.date,
+            force: Boolean(hasManualEdits)
+          })
+        });
+        state.periodMeta = {
+          periodStart: data.periodStart,
+          periodEnd: data.periodEnd
+        };
+        state.date = data.periodStart || state.date;
+      }
       state.report = data.report;
       renderReport();
-      setMessage(data.preserved ? '检测到手动编辑版本，已保留；可编辑后保存。' : '日报已生成。', 'success');
+      setMessage(data.preserved ? '检测到手动编辑版本，已保留；可编辑后保存。' : `${periodLabel()}已生成。`, 'success');
     } catch (error) {
       setMessage(error.message, 'error');
       button.disabled = false;
@@ -509,14 +594,31 @@
 
   async function saveReport() {
     const contentMd = dialog.querySelector('#reportEditor').value;
-    if (!contentMd.trim()) return setMessage('日报内容不能为空。', 'error');
+    if (!contentMd.trim()) return setMessage('报告内容不能为空。', 'error');
     try {
-      const data = await request('/api/reports/daily', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'save', date: state.date, contentMd })
-      });
+      let data;
+      if (state.period === 'day') {
+        data = await request('/api/reports/daily', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'save', date: state.date, contentMd })
+        });
+      } else {
+        data = await request('/api/reports/period', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'save',
+            period: state.period,
+            date: state.date,
+            contentMd
+          })
+        });
+        state.periodMeta = {
+          periodStart: data.report?.periodStart || state.periodMeta?.periodStart,
+          periodEnd: data.report?.periodEnd || state.periodMeta?.periodEnd
+        };
+      }
       state.report = data.report;
-      setMessage('日报已保存，刷新后仍保留。', 'success');
+      setMessage(`${periodLabel()}已保存，刷新后仍保留。`, 'success');
     } catch (error) {
       setMessage(error.message, 'error');
     }
@@ -527,6 +629,9 @@
     lastFocused = document.activeElement;
     state.tab = tab;
     state.date = options.date || localDate();
+    state.period = ['day', 'week', 'month'].includes(options.period) ? options.period : 'day';
+    state.periodMeta = null;
+    state.report = null;
     if (!dialog.open) dialog.showModal();
     render();
     loadActiveTab();
@@ -542,6 +647,7 @@
     const params = new URLSearchParams(location.search);
     const taskId = params.get('task');
     const reportDate = params.get('report');
+    const reportPeriod = params.get('period');
 
     if (reportDate && /^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
       let tries = 0;
@@ -549,9 +655,13 @@
         tries += 1;
         if (window.FlowdayAuth?.getUser?.()) {
           clearInterval(timer);
-          openDialog('report', { date: reportDate });
+          openDialog('report', {
+            date: reportDate,
+            period: ['week', 'month'].includes(reportPeriod) ? reportPeriod : 'day'
+          });
           const url = new URL(location.href);
           url.searchParams.delete('report');
+          url.searchParams.delete('period');
           history.replaceState({}, '', url);
         } else if (tries > 24) {
           clearInterval(timer);

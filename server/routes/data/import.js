@@ -43,19 +43,20 @@ function rewriteTaskLinks(markdown, taskIdMap) {
   return result;
 }
 
-function remapReportData(generatedData, taskIdMap) {
+function remapReportData(generatedData, taskIdMap, projectIdMap = new Map()) {
   if (!generatedData || typeof generatedData !== 'object' || Array.isArray(generatedData)) {
     return {};
   }
-  const mapIds = (ids) => [...new Set(
+  const mapIds = (ids, mapper) => [...new Set(
     (Array.isArray(ids) ? ids : [])
-      .map((id) => taskIdMap.get(String(id)))
+      .map((id) => mapper.get(String(id)))
       .filter(Boolean)
   )];
   return {
     ...generatedData,
-    taskIds: mapIds(generatedData.taskIds),
-    focusTaskIds: mapIds(generatedData.focusTaskIds)
+    taskIds: mapIds(generatedData.taskIds, taskIdMap),
+    focusTaskIds: mapIds(generatedData.focusTaskIds, taskIdMap),
+    projectIds: mapIds(generatedData.projectIds, projectIdMap)
   };
 }
 
@@ -88,6 +89,7 @@ export default asyncHandler(async function fullImport(req, res) {
   }
 
   const tasks = payload.tasks;
+  const projects = asArray(payload.projects);
   if (tasks.length > 3000) return sendError(res, 400, 'TOO_MANY_TASKS', '单次最多导入 3000 个任务。');
 
   const normalizedTasks = [];
@@ -117,10 +119,24 @@ export default asyncHandler(async function fullImport(req, res) {
     task.id = newId;
   }
 
+  const projectIdMap = new Map();
+  for (const project of projects) {
+    if (project.id) projectIdMap.set(project.id, mapUuid(user.id, 'project', project.id));
+  }
+
+  normalizedTasks.forEach((task, index) => {
+    const rawProjectId = tasks[index]?.project_id ?? tasks[index]?.projectId;
+    if (rawProjectId && projectIdMap.has(rawProjectId)) {
+      task.projectId = projectIdMap.get(rawProjectId);
+      task.projectIdProvided = true;
+    }
+  });
+
   const timeEntries = asArray(payload.timeEntries);
   const views = asArray(payload.savedViews);
   const plans = asArray(payload.dailyPlans);
   const reports = asArray(payload.dailyReports);
+  const periodReports = asArray(payload.periodReports);
   const externalObjects = asArray(payload.externalObjects);
   const links = asArray(payload.taskExternalLinks);
   const attachments = asArray(payload.attachments);
@@ -183,7 +199,8 @@ export default asyncHandler(async function fullImport(req, res) {
 
   const result = await withTransaction(async (client) => {
     const counts = {
-      tasks: 0, timeEntries: 0, views: 0, plans: 0, reports: 0,
+      projects: 0, tasks: 0, timeEntries: 0, views: 0, plans: 0, reports: 0,
+      periodReports: 0,
       externalObjects: 0, links: 0, attachments: 0, attachmentsSkippedDeleted: 0,
       inboxEvents: 0, reminders: 0, notifications: 0, metrics: 0, taskEvents: 0,
       tasksDeletedState: 0
@@ -201,11 +218,37 @@ export default asyncHandler(async function fullImport(req, res) {
       const tables = [
         'notifications', 'reminders', 'inbox_events', 'attachments', 'time_entries',
         'task_events', 'tasks', 'external_objects',
-        'daily_reports', 'daily_plans', 'saved_views', 'metric_snapshots'
+        'period_reports', 'daily_reports', 'daily_plans', 'saved_views', 'metric_snapshots',
+        'projects'
       ];
       for (const table of tables) {
         await client.query(`DELETE FROM ${table} WHERE user_id=$1`, [user.id]);
       }
+    }
+
+    for (const project of projects) {
+      const mappedProjectId = projectIdMap.get(project.id);
+      if (!mappedProjectId || !project.name) continue;
+      await client.query(
+        `INSERT INTO projects (id,user_id,name,color,sort_index,archived_at,created_at,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (id) DO UPDATE SET
+           name=EXCLUDED.name,
+           color=EXCLUDED.color,
+           sort_index=EXCLUDED.sort_index,
+           archived_at=EXCLUDED.archived_at`,
+        [
+          mappedProjectId,
+          user.id,
+          String(project.name).trim().slice(0, 60),
+          /^#[0-9a-fA-F]{6}$/.test(project.color || '') ? project.color : '#7aa86b',
+          Number(project.sort_index) || 0,
+          project.archived_at ? dateOrNow(project.archived_at) : null,
+          dateOrNow(project.created_at),
+          dateOrNow(project.updated_at)
+        ]
+      );
+      counts.projects += 1;
     }
 
     const syncResult = await syncTasks(client, user, normalizedTasks, []);
@@ -341,7 +384,7 @@ export default asyncHandler(async function fullImport(req, res) {
     for (const report of reports) {
       if (!report.report_date || typeof report.content_md !== 'string') continue;
       const remappedContent = rewriteTaskLinks(report.content_md, taskIdMap).slice(0, 100000);
-      const remappedData = remapReportData(report.generated_data, taskIdMap);
+      const remappedData = remapReportData(report.generated_data, taskIdMap, projectIdMap);
       await client.query(
         `INSERT INTO daily_reports (user_id,report_date,content_md,generated_data,edited,created_at,updated_at)
          VALUES ($1,$2::date,$3,$4::jsonb,$5,$6,$7)
@@ -354,6 +397,41 @@ export default asyncHandler(async function fullImport(req, res) {
         ]
       );
       counts.reports += 1;
+    }
+
+    for (const report of periodReports) {
+      const periodType = report.period_type === 'month' ? 'month' : report.period_type === 'week' ? 'week' : null;
+      if (
+        !periodType
+        || !report.period_start
+        || !report.period_end
+        || typeof report.content_md !== 'string'
+      ) continue;
+
+      const remappedContent = rewriteTaskLinks(report.content_md, taskIdMap).slice(0, 120_000);
+      const remappedData = remapReportData(report.generated_data, taskIdMap, projectIdMap);
+      await client.query(
+        `INSERT INTO period_reports
+           (user_id,period_type,period_start,period_end,content_md,generated_data,edited,created_at,updated_at)
+         VALUES ($1,$2,$3::date,$4::date,$5,$6::jsonb,$7,$8,$9)
+         ON CONFLICT (user_id, period_type, period_start) DO UPDATE SET
+           period_end=EXCLUDED.period_end,
+           content_md=EXCLUDED.content_md,
+           generated_data=EXCLUDED.generated_data,
+           edited=EXCLUDED.edited`,
+        [
+          user.id,
+          periodType,
+          String(report.period_start).slice(0, 10),
+          String(report.period_end).slice(0, 10),
+          remappedContent,
+          JSON.stringify(remappedData),
+          Boolean(report.edited),
+          dateOrNow(report.created_at),
+          new Date()
+        ]
+      );
+      counts.periodReports += 1;
     }
 
     for (const attachment of attachments) {

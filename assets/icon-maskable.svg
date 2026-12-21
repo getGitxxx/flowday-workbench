@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Flowday">
+  <rect width="512" height="512" fill="#11150f"/>
+  <circle cx="256" cy="256" r="112" fill="none" stroke="rgba(216,247,90,.20)" stroke-width="20"/>
+  <path d="M177 261l54 54 108-119" fill="none" stroke="#d8f75a" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="350" cy="165" r="20" fill="#d8f75a"/>
+</svg>

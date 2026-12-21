@@ -1,10 +1,17 @@
 import crypto from 'node:crypto';
-import { withTransaction } from '../../lib/db.js';
-import { requireApiTokenUser } from '../../lib/auth.js';
+import { withTransaction, query } from '../../lib/db.js';
+import { getApiTokenUser, requireUser } from '../../lib/auth.js';
 import { asyncHandler, readJsonBody, sendError, sendJson } from '../../lib/http.js';
-import { syncTasks } from '../../lib/tasks-repository.js';
+import { syncTasks, rowToTask } from '../../lib/tasks-repository.js';
 import { parseQuickInput } from '../../js/parse-quick-input.js';
 import { shanghaiDate } from '../../lib/day.js';
+
+const NONCE_RE = /^[A-Za-z0-9_-]{8,100}$/;
+
+function deterministicCaptureTaskId(userId, nonce) {
+  const hash = crypto.createHash('sha256').update(`${userId}:capture:${nonce}`).digest('hex').slice(0, 32);
+  return `cap_${hash}`;
+}
 
 async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -12,7 +19,8 @@ async function handler(req, res) {
     return sendError(res, 405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
   }
 
-  const user = await requireApiTokenUser(req, res);
+  // External bookmarklets use API tokens; the first-party PWA uses the session cookie.
+  const user = (await getApiTokenUser(req)) || (await requireUser(req, res));
   if (!user) return;
 
   const body = await readJsonBody(req, { limitBytes: 200_000 });
@@ -21,6 +29,27 @@ async function handler(req, res) {
 
   if (!text && !sourceUrl) {
     return sendError(res, 400, 'EMPTY_CAPTURE', '捕获内容不能为空。');
+  }
+
+  let clientNonce = null;
+  if (body.clientNonce !== undefined && body.clientNonce !== null && body.clientNonce !== '') {
+    clientNonce = String(body.clientNonce);
+    if (!NONCE_RE.test(clientNonce)) {
+      return sendError(res, 400, 'INVALID_NONCE', 'clientNonce 长度需为 8–100，仅允许字母、数字、_ 和 -。');
+    }
+
+    const prior = await query(
+      `SELECT cr.task_id, t.*
+         FROM capture_requests cr
+         LEFT JOIN tasks t ON t.id = cr.task_id AND t.user_id = cr.user_id
+        WHERE cr.user_id=$1 AND cr.client_nonce=$2`,
+      [user.id, clientNonce]
+    );
+    if (prior.rowCount) {
+      const row = prior.rows[0];
+      const task = row.id ? rowToTask(row) : { id: row.taskId || row.task_id };
+      return sendJson(res, 200, { ok: true, task, idempotent: true });
+    }
   }
 
   // Vercel functions run in UTC; capture due dates must use the owner's
@@ -39,7 +68,7 @@ async function handler(req, res) {
   };
 
   const task = {
-    id: `cap_${crypto.randomUUID()}`,
+    id: clientNonce ? deterministicCaptureTaskId(user.id, clientNonce) : `cap_${crypto.randomUUID()}`,
     title: (body.title || parsed.title || sourceUrl || '快速捕获').toString().slice(0, 120),
     note: [parsed.note, sourceUrl ? `来源：${sourceUrl}` : '', body.selection ? `\n> ${String(body.selection).slice(0, 2000)}` : '']
       .filter(Boolean)
@@ -57,7 +86,18 @@ async function handler(req, res) {
     source
   };
 
-  const result = await withTransaction((client) => syncTasks(client, user, [task], []));
+  const result = await withTransaction(async (client) => {
+    const syncResult = await syncTasks(client, user, [task], []);
+    if (clientNonce) {
+      await client.query(
+        `INSERT INTO capture_requests (user_id, client_nonce, task_id)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, client_nonce) DO NOTHING`,
+        [user.id, clientNonce, task.id]
+      );
+    }
+    return syncResult;
+  });
   const saved = result.tasks.find((item) => item.id === task.id) || task;
 
   return sendJson(res, 201, { ok: true, task: saved, parsed });

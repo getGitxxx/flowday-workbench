@@ -30,7 +30,13 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     ({ hashPassword } = await import('../lib/auth.js'));
     const router = (await import('../server/router.js')).default;
 
-    await query(`DELETE FROM users WHERE email=$1`, [EMAIL]);
+    await query(
+      `DELETE FROM users
+        WHERE email=$1
+           OR email LIKE 'm2-other-%@flowday.test'
+           OR email LIKE 'm3-other-%@flowday.test'`,
+      [EMAIL]
+    );
     const passwordHash = await hashPassword(PASSWORD);
     const user = await query(
       `INSERT INTO users(email,password_hash,display_name,role)
@@ -45,7 +51,13 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
   });
 
   test.after(async () => {
-    await query(`DELETE FROM users WHERE email=$1`, [EMAIL]);
+    await query(
+      `DELETE FROM users
+        WHERE email=$1
+           OR email LIKE 'm2-other-%@flowday.test'
+           OR email LIKE 'm3-other-%@flowday.test'`,
+      [EMAIL]
+    );
     await closePool();
     await new Promise((resolve) => server.close(resolve));
   });
@@ -66,14 +78,15 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
       SELECT table_name FROM information_schema.tables
        WHERE table_schema='public' AND table_name IN
        ('tasks','time_entries','daily_plans','daily_reports','inbox_events',
-        ('webhook_events'),'notifications','calendar_tokens','metric_snapshots')`);
+        ('webhook_events'),'notifications','calendar_tokens','metric_snapshots',
+        'projects','period_reports','capture_requests')`);
     const names = tables.rows.map((row) => row.table_name);
-    for (const name of ['tasks', 'time_entries', 'daily_plans', 'daily_reports', 'inbox_events', 'webhook_events']) {
+    for (const name of ['tasks', 'time_entries', 'daily_plans', 'daily_reports', 'inbox_events', 'webhook_events', 'projects', 'period_reports', 'capture_requests']) {
       assert.ok(names.includes(name), `missing ${name}`);
     }
     const migrations = await query(`SELECT count(*)::int count, max(filename) latest FROM schema_migrations`);
-    assert.ok(migrations.rows[0].count >= 5);
-    assert.match(migrations.rows[0].latest, /0005/);
+    assert.ok(migrations.rows[0].count >= 7);
+    assert.match(migrations.rows[0].latest, /0007/);
   });
 
   test('login rejects bad password, accepts owner cookie, and protects APIs', async () => {
@@ -901,6 +914,441 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     const mutedBody = await mutedCron.json();
     assert.equal(mutedCron.status, 200);
     assert.equal(mutedBody.push.channels, 0);
+  });
+
+  test('M2 projects, period reports and export/import remapping', async () => {
+    const { weekBounds, monthBounds } = await import('../lib/day.js');
+    const stamp = Date.now();
+    const projectName = `M2 Project ${stamp}`;
+    const renamedProjectName = `M2 Renamed ${stamp}`;
+
+    const unauthenticated = await fetch(`${baseUrl}/api/projects`);
+    assert.equal(unauthenticated.status, 401);
+
+    const created = await api('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name: projectName, color: '#123abc' })
+    });
+    assert.equal(created.status, 201);
+    const projectId = created.body.project.id;
+    assert.equal(created.body.project.name, projectName);
+    assert.equal(created.body.project.color, '#123abc');
+
+    const renamed = await api(`/api/projects/item?id=${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name: renamedProjectName, color: '#abc123', sortIndex: 7 })
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.project.name, renamedProjectName);
+    assert.equal(renamed.body.project.sortIndex, 7);
+
+    const duplicate = await api('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name: renamedProjectName })
+    });
+    assert.equal(duplicate.status, 409);
+
+    const otherEmail = `m2-other-${stamp}@flowday.test`;
+    const otherPasswordHash = await hashPassword(PASSWORD);
+    const otherUser = await query(
+      `INSERT INTO users(email,password_hash,display_name,role)
+       VALUES ($1,$2,'Other','owner') RETURNING id`,
+      [otherEmail, otherPasswordHash]
+    );
+    const otherUserId = otherUser.rows[0].id;
+    await query(
+      `INSERT INTO projects (user_id,name) VALUES ($1,$2)`,
+      [otherUserId, `OTHER_USER_PROJECT_${stamp}`]
+    );
+
+    const list = await api('/api/projects');
+    assert.equal(list.status, 200);
+    assert.ok(list.body.projects.some((project) => project.id === projectId));
+    assert.ok(!list.body.projects.some((project) => project.name.includes('OTHER_USER_PROJECT')));
+
+    // New client explicitly sets project.
+    const taskId = `m2-project-task-${stamp}`;
+    const t0 = Date.now();
+    const syncWithProject = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: taskId,
+          title: 'M2 project compatibility task',
+          status: 'todo',
+          projectId,
+          createdAt: t0,
+          updatedAt: t0
+        }]
+      })
+    });
+    assert.equal(syncWithProject.status, 200);
+    let taskRow = await query(`SELECT project_id FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
+    assert.equal(taskRow.rows[0].project_id, projectId);
+
+    // Old client omits projectId: server must preserve the existing association.
+    const syncOmitted = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: taskId,
+          title: 'M2 project compatibility task edited by old client',
+          status: 'doing',
+          createdAt: t0,
+          updatedAt: t0 + 60_000
+        }]
+      })
+    });
+    assert.equal(syncOmitted.status, 200);
+    taskRow = await query(`SELECT project_id, status FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
+    assert.equal(taskRow.rows[0].project_id, projectId);
+    assert.equal(taskRow.rows[0].status, 'doing');
+
+    // New client explicitly sends null to clear the project.
+    const syncClear = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: taskId,
+          title: 'M2 project compatibility task cleared',
+          status: 'todo',
+          projectId: null,
+          createdAt: t0,
+          updatedAt: t0 + 120_000
+        }]
+      })
+    });
+    assert.equal(syncClear.status, 200);
+    taskRow = await query(`SELECT project_id FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
+    assert.equal(taskRow.rows[0].project_id, null);
+
+    // Re-assign and delete project: task remains but foreign key is unbound.
+    await query(`UPDATE tasks SET project_id=$3 WHERE id=$1 AND user_id=$2`, [taskId, ownerId, projectId]);
+    const deleteProject = await api(`/api/projects/item?id=${projectId}`, { method: 'DELETE' });
+    assert.equal(deleteProject.status, 200);
+    taskRow = await query(`SELECT project_id FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
+    assert.equal(taskRow.rowCount, 1);
+    assert.equal(taskRow.rows[0].project_id, null);
+
+    // Project used by fixed future-window period reports.
+    const reportProject = await api('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name: `M2 Report ${stamp}`, color: '#336699' })
+    });
+    assert.equal(reportProject.status, 201);
+    const reportProjectId = reportProject.body.project.id;
+
+    const anchor = '2099-05-20';
+    const week = weekBounds(anchor);
+    const month = monthBounds(anchor);
+    assert.equal(week.startDate, '2099-05-18');
+    assert.equal(week.endDate, '2099-05-24');
+    assert.equal(month.startDate, '2099-05-01');
+    assert.equal(month.endDate, '2099-05-31');
+
+    const inTaskId = `m2-week-in-${stamp}`;
+    const outTaskId = `m2-week-out-${stamp}`;
+    const inWhen = new Date(`${week.startDate}T02:00:00+08:00`);
+    const outWhen = new Date(week.start.getTime() - 2 * 86_400_000);
+
+    for (const [id, title, when] of [
+      [inTaskId, 'M2_WEEK_INSIDE_MARKER', inWhen],
+      [outTaskId, 'M2_WEEK_OUTSIDE_MARKER', outWhen]
+    ]) {
+      await query(
+        `INSERT INTO tasks
+           (id,user_id,title,status,completed_at,created_at,updated_at,project_id)
+         VALUES ($1,$2,$3,'done',$4,$4,$4,$5)`,
+        [id, ownerId, title, when, reportProjectId]
+      );
+    }
+
+    await query(
+      `INSERT INTO time_entries (task_id,user_id,started_at,ended_at,duration_minutes,source)
+       VALUES ($1,$2,$3::timestamptz,$3::timestamptz + interval '30 minutes',30,'manual'),
+              ($4,$2,$5::timestamptz,$5::timestamptz + interval '600 minutes',600,'manual')`,
+      [inTaskId, ownerId, inWhen, outTaskId, outWhen]
+    );
+
+    const weekGenerated = await api('/api/reports/period', {
+      method: 'POST',
+      body: JSON.stringify({ period: 'week', date: anchor })
+    });
+    assert.equal(weekGenerated.status, 200);
+    assert.equal(weekGenerated.body.periodStart, week.startDate);
+    assert.equal(weekGenerated.body.periodEnd, week.endDate);
+    assert.equal(weekGenerated.body.report.edited, false);
+    assert.equal(weekGenerated.body.generated.completedTasks, 1);
+    assert.equal(weekGenerated.body.generated.totalMinutes, 30);
+    assert.match(weekGenerated.body.report.contentMd, /M2_WEEK_INSIDE_MARKER/);
+    assert.doesNotMatch(weekGenerated.body.report.contentMd, /M2_WEEK_OUTSIDE_MARKER/);
+
+    // Manual edit protection.
+    const saved = await api('/api/reports/period', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'save',
+        period: 'week',
+        date: anchor,
+        contentMd: `M2_EDITED_REPORT [task](/?task=${inTaskId})`
+      })
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.report.edited, true);
+
+    const blockedRegenerate = await api('/api/reports/period', {
+      method: 'POST',
+      body: JSON.stringify({ period: 'week', date: anchor })
+    });
+    assert.equal(blockedRegenerate.status, 409);
+    assert.equal(blockedRegenerate.body.error.code, 'REPORT_EDITED');
+
+    const forced = await api('/api/reports/period', {
+      method: 'POST',
+      body: JSON.stringify({ period: 'week', date: anchor, force: true })
+    });
+    assert.equal(forced.status, 200);
+    assert.equal(forced.body.report.edited, false);
+
+    // Monthly aggregation includes both sides of the week boundary within May.
+    const monthGenerated = await api('/api/reports/period', {
+      method: 'POST',
+      body: JSON.stringify({ period: 'month', date: anchor })
+    });
+    assert.equal(monthGenerated.status, 200);
+    assert.equal(monthGenerated.body.periodStart, month.startDate);
+    assert.equal(monthGenerated.body.periodEnd, month.endDate);
+    assert.equal(monthGenerated.body.generated.completedTasks >= 2, true);
+    assert.equal(monthGenerated.body.generated.totalMinutes >= 630, true);
+
+    const weeklyCronUnauthorized = await fetch(`${baseUrl}/api/cron/weekly-report?date=${anchor}`);
+    assert.equal(weeklyCronUnauthorized.status, 401);
+    const weeklyCron = await fetch(
+      `${baseUrl}/api/cron/weekly-report?date=${anchor}`,
+      { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } }
+    );
+    const weeklyCronBody = await weeklyCron.json();
+    assert.equal(weeklyCron.status, 200);
+    assert.equal(weeklyCronBody.ok, true);
+    assert.equal(weeklyCronBody.periodStart, week.startDate);
+
+    // Full export -> replace import remaps project and report task links/IDs.
+    const exportedResponse = await api('/api/data/export');
+    assert.equal(exportedResponse.status, 200);
+    const exported = exportedResponse.body;
+    assert.ok(Array.isArray(exported.data.projects));
+    assert.ok(Array.isArray(exported.data.periodReports));
+    assert.equal(exported.counts.projects >= 1, true);
+    assert.equal(exported.counts.periodReports >= 2, true);
+
+    const replaceImport = await api('/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...exported, mode: 'replace', confirm: true })
+    });
+    assert.equal(replaceImport.status, 200);
+    assert.equal(replaceImport.body.counts.projects, exported.counts.projects);
+    assert.equal(replaceImport.body.counts.periodReports, exported.counts.periodReports);
+
+    const importedProject = await query(
+      `SELECT id FROM projects WHERE user_id=$1 AND name=$2`,
+      [ownerId, `M2 Report ${stamp}`]
+    );
+    assert.equal(importedProject.rowCount, 1);
+    const newProjectId = importedProject.rows[0].id;
+    assert.notEqual(newProjectId, reportProjectId);
+
+    const importedTask = await query(
+      `SELECT project_id FROM tasks WHERE user_id=$1 AND title='M2_WEEK_INSIDE_MARKER'`,
+      [ownerId]
+    );
+    assert.equal(importedTask.rowCount, 1);
+    assert.equal(importedTask.rows[0].project_id, newProjectId);
+
+    const importedPeriod = await query(
+      `SELECT content_md, generated_data FROM period_reports
+        WHERE user_id=$1 AND period_type='week' AND period_start=$2::date`,
+      [ownerId, week.startDate]
+    );
+    assert.equal(importedPeriod.rowCount, 1);
+    assert.deepEqual(importedPeriod.rows[0].generated_data.projectIds, [newProjectId]);
+    assert.match(importedPeriod.rows[0].content_md, /task=imp_/);
+    assert.doesNotMatch(
+      importedPeriod.rows[0].content_md,
+      new RegExp(`task=${inTaskId}(?![\\w-])`)
+    );
+
+    await query(`DELETE FROM users WHERE id=$1`, [otherUserId]);
+  });
+
+  test('M3 capture nonce is idempotent and sync reports conflicts safely', async () => {
+    const { hashToken } = await import('../lib/auth.js');
+    const stamp = Date.now();
+    const nonce = `nonce-${stamp}-owner-0001`;
+
+    const first = await api('/api/capture', {
+      method: 'POST',
+      body: JSON.stringify({ text: `M3_CAPTURE_MARKER_${stamp}`, clientNonce: nonce })
+    });
+    assert.equal(first.status, 201);
+    const firstTaskId = first.body.task.id;
+    assert.match(firstTaskId, /^cap_/);
+
+    const retry = await api('/api/capture', {
+      method: 'POST',
+      body: JSON.stringify({ text: `M3_CAPTURE_MARKER_${stamp}`, clientNonce: nonce })
+    });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.idempotent, true);
+    assert.equal(retry.body.task.id, firstTaskId);
+
+    const captureRows = await query(
+      `SELECT count(*)::int count, count(DISTINCT task_id)::int tasks
+         FROM capture_requests WHERE user_id=$1 AND client_nonce=$2`,
+      [ownerId, nonce]
+    );
+    assert.equal(captureRows.rows[0].count, 1);
+    assert.equal(captureRows.rows[0].tasks, 1);
+
+    const invalidNonce = await api('/api/capture', {
+      method: 'POST',
+      body: JSON.stringify({ text: 'bad nonce', clientNonce: '../bad' })
+    });
+    assert.equal(invalidNonce.status, 400);
+
+    // Another user may reuse the same nonce but gets an isolated task/row.
+    const otherEmail = `m3-other-${stamp}@flowday.test`;
+    const otherUser = await query(
+      `INSERT INTO users(email,password_hash,display_name,role)
+       VALUES ($1,$2,'M3 Other','owner') RETURNING id`,
+      [otherEmail, await hashPassword(PASSWORD)]
+    );
+    const m3OtherId = otherUser.rows[0].id;
+    const otherToken = `fdt_${crypto.randomBytes(24).toString('hex')}`;
+    await query(
+      `INSERT INTO api_tokens(user_id,name,token_hash,prefix)
+       VALUES ($1,'m3-capture',$2,$3)`,
+      [m3OtherId, hashToken(otherToken), otherToken.slice(0, 12)]
+    );
+
+    const otherCapture = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${otherToken}`
+      },
+      body: JSON.stringify({ text: 'other user same nonce', clientNonce: nonce })
+    });
+    const otherBody = await otherCapture.json();
+    assert.equal(otherCapture.status, 201);
+    assert.notEqual(otherBody.task.id, firstTaskId);
+
+    const ownerRows = await query(
+      `SELECT task_id FROM capture_requests WHERE user_id=$1 AND client_nonce=$2`,
+      [ownerId, nonce]
+    );
+    assert.equal(ownerRows.rows[0].task_id, firstTaskId);
+    await query(`DELETE FROM users WHERE id=$1`, [m3OtherId]);
+
+    // Stale active-task submission returns a conflict summary without details.
+    const taskId = `m3-conflict-task-${stamp}`;
+    const t0 = stamp;
+    const initial = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: taskId,
+          title: 'M3 conflict initial',
+          status: 'todo',
+          createdAt: t0,
+          updatedAt: t0
+        }]
+      })
+    });
+    assert.equal(initial.status, 200);
+
+    const newer = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: taskId,
+          title: 'M3 conflict cloud newer',
+          status: 'doing',
+          createdAt: t0,
+          updatedAt: t0 + 10_000
+        }]
+      })
+    });
+    assert.equal(newer.status, 200);
+
+    const stale = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: taskId,
+          title: 'M3 conflict stale local',
+          status: 'todo',
+          createdAt: t0,
+          updatedAt: t0 + 5_000
+        }]
+      })
+    });
+    assert.equal(stale.status, 200);
+    const staleConflict = stale.body.conflicts.find((item) => item.id === taskId);
+    assert.ok(staleConflict, 'expected stale conflict');
+    assert.equal(staleConflict.reason, 'stale');
+    assert.equal(staleConflict.deleted, false);
+    assert.equal(staleConflict.task.title, 'M3 conflict cloud newer');
+    assert.equal(Object.prototype.hasOwnProperty.call(staleConflict.task, 'markdown'), false);
+
+    const staleRow = await query(`SELECT title,status FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
+    assert.equal(staleRow.rows[0].title, 'M3 conflict cloud newer');
+    assert.equal(staleRow.rows[0].status, 'doing');
+
+    // Delete guard reports a dedicated deleted_remote conflict and never resurrects.
+    const deletedTaskId = `m3-delete-conflict-${stamp}`;
+    const dt0 = stamp + 20_000;
+    await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: deletedTaskId,
+          title: 'M3 deleted conflict',
+          status: 'todo',
+          createdAt: dt0,
+          updatedAt: dt0
+        }]
+      })
+    });
+    const deletedSync = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ tasks: [], deletedIds: [deletedTaskId] })
+    });
+    assert.equal(deletedSync.status, 200);
+
+    const deleteAttempt = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: deletedTaskId,
+          title: 'M3 deleted conflict old payload',
+          status: 'doing',
+          createdAt: dt0,
+          // Equal to the task's pre-delete version; deletion advanced it by 1ms.
+          updatedAt: dt0
+        }],
+        deletedIds: []
+      })
+    });
+    assert.equal(deleteAttempt.status, 200);
+    const deletedConflict = deleteAttempt.body.conflicts.find((item) => item.id === deletedTaskId);
+    assert.ok(deletedConflict, 'expected deleted_remote conflict');
+    assert.equal(deletedConflict.reason, 'deleted_remote');
+    assert.equal(deletedConflict.deleted, true);
+    assert.equal(deletedConflict.task, null);
+
+    const deletedRow = await query(`SELECT deleted_at,status FROM tasks WHERE id=$1 AND user_id=$2`, [deletedTaskId, ownerId]);
+    assert.ok(deletedRow.rows[0].deleted_at);
+    assert.notEqual(deletedRow.rows[0].status, 'doing');
   });
 });
 

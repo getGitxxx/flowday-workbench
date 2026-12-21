@@ -284,7 +284,8 @@
   function pushEventOptions(selected) {
     const options = state.pushSettings?.eventOptions || [
       { value: 'reminder.due', label: '到期与自定义提醒' },
-      { value: 'report.daily', label: '每日日报生成' }
+      { value: 'report.daily', label: '每日日报生成' },
+      { value: 'report.weekly', label: '每周周报生成' }
     ];
     return options.map((option) => `
       <label class="push-event-check">
@@ -391,7 +392,7 @@
         type: 'feishu',
         name: '',
         enabled: true,
-        events: ['reminder.due', 'report.daily'],
+        events: ['reminder.due', 'report.daily', 'report.weekly'],
         destination: '',
         secret: '',
         destinationConfigured: false,

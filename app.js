@@ -83,6 +83,8 @@
   const tagsInput = document.querySelector('#taskTags');
   const dueDateInput = document.querySelector('#taskDueDate');
   const priorityInput = document.querySelector('#taskPriority');
+  const projectInput = document.querySelector('#taskProjectId');
+  const projectFilterInput = document.querySelector('#projectFilter');
   const titleError = document.querySelector('#titleError');
   const dialogEyebrow = document.querySelector('#dialogEyebrow');
   const dialogTitle = document.querySelector('#dialogTitle');
@@ -162,7 +164,8 @@
 
   const filters = {
     query: '',
-    quick: 'all'
+    quick: 'all',
+    projectId: 'all'
   };
 
   let prefs = loadPrefs();
@@ -391,6 +394,7 @@
       task.priority,
       task.tags,
       task.dueDate,
+      task.projectId || null,
       task.archived,
       task.archivedAt,
       task.completedAt,
@@ -588,6 +592,10 @@
     const priority = ['low', 'normal', 'high'].includes(raw.priority)
       ? raw.priority
       : 'normal';
+    const projectId = typeof raw.projectId === 'string'
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw.projectId)
+      ? raw.projectId
+      : null;
 
     const completedAt = Number.isFinite(Number(raw.completedAt))
       ? Number(raw.completedAt)
@@ -616,6 +624,7 @@
       priority,
       tags: normalizeTags(raw.tags),
       dueDate,
+      projectId,
       sortIndex: Number.isFinite(Number(raw.sortIndex)) ? Number(raw.sortIndex) : 0,
       createdAt,
       updatedAt,
@@ -671,6 +680,13 @@
   function matchesFilters(task) {
     if (filters.quick === 'due' && !isDueOrOverdue(task)) return false;
     if (filters.quick === 'high' && task.priority !== 'high') return false;
+    if (filters.projectId === 'none' && task.projectId) return false;
+    if (
+      filters.projectId
+      && filters.projectId !== 'all'
+      && filters.projectId !== 'none'
+      && task.projectId !== filters.projectId
+    ) return false;
 
     const query = filters.query.trim().toLowerCase();
     if (!query) return true;
@@ -697,7 +713,9 @@
   }
 
   function isFiltering() {
-    return Boolean(filters.query.trim()) || filters.quick !== 'all';
+    return Boolean(filters.query.trim())
+      || filters.quick !== 'all'
+      || (filters.projectId && filters.projectId !== 'all');
   }
 
   function readUrlState() {
@@ -705,6 +723,15 @@
     const query = params.get('q') || '';
     const quick = params.get('filter');
     const sort = params.get('sort');
+    const project = params.get('project');
+
+    if (project === 'all' || project === 'none' || /^[0-9a-f-]{36}$/i.test(project || '')) {
+      filters.projectId = project;
+      if (projectFilterInput && window.FlowdayProjects?.isProjectId?.(project)) {
+        // Options may not be loaded yet; initializeFlowdayBoard refreshes them.
+        projectFilterInput.value = project;
+      }
+    }
 
     if (query) {
       filters.query = query;
@@ -738,6 +765,9 @@
     if (filters.quick !== 'all') params.set('filter', filters.quick);
     else params.delete('filter');
 
+    if (filters.projectId && filters.projectId !== 'all') params.set('project', filters.projectId);
+    else params.delete('project');
+
     if (prefs.sortMode && prefs.sortMode !== 'manual') params.set('sort', prefs.sortMode);
     else params.delete('sort');
 
@@ -753,6 +783,12 @@
   function applyViewConfig(config = {}) {
     filters.query = typeof config.query === 'string' ? config.query : '';
     filters.quick = ['all', 'due', 'high'].includes(config.quick) ? config.quick : 'all';
+    filters.projectId = config.projectId === 'none'
+      || window.FlowdayProjects?.isProjectId?.(config.projectId)
+      ? config.projectId
+      : 'all';
+
+    if (projectFilterInput) projectFilterInput.value = filters.projectId;
 
     if (['manual', 'priority', 'due', 'created'].includes(config.sort)) {
       prefs.sortMode = config.sort;
@@ -883,6 +919,13 @@
 
     if (task.note) {
       card.append(createElement('p', 'card-note', task.note));
+    }
+
+    const projectBadge = window.FlowdayProjects?.badge?.(task.projectId);
+    if (projectBadge) {
+      const projectRow = createElement('div', 'card-project-row');
+      projectRow.append(projectBadge);
+      card.append(projectRow);
     }
 
     if (task.tags.length) {
@@ -1204,6 +1247,10 @@
       tagsInput.value = task.tags.join(', ');
       dueDateInput.value = task.dueDate || '';
       priorityInput.value = task.priority || 'normal';
+      if (projectInput) {
+        window.FlowdayProjects?.fillSelect?.(projectInput, task.projectId || '');
+        projectInput.value = task.projectId || '';
+      }
       status = task.status;
     } else {
       delete dialog.dataset.taskId;
@@ -1215,6 +1262,13 @@
       tagsInput.value = '';
       dueDateInput.value = dateOffsetValue(0);
       priorityInput.value = 'normal';
+      if (projectInput) {
+        const defaultProject = window.FlowdayProjects?.isProjectId?.(filters.projectId)
+          ? filters.projectId
+          : '';
+        window.FlowdayProjects?.fillSelect?.(projectInput, defaultProject);
+        projectInput.value = defaultProject;
+      }
     }
 
     const statusValue = STATUSES.includes(status) ? status : 'todo';
@@ -1322,6 +1376,9 @@
     const priority = ['low', 'normal', 'high'].includes(priorityInput.value)
       ? priorityInput.value
       : 'normal';
+    const projectId = window.FlowdayProjects?.isProjectId?.(projectInput?.value)
+      ? projectInput.value
+      : null;
 
     const statusInput = taskForm.querySelector('input[name="status"]:checked');
     const status = statusInput ? statusInput.value : 'todo';
@@ -1344,6 +1401,7 @@
         task.tags = tags;
         task.dueDate = dueDate;
         task.priority = priority;
+        task.projectId = projectId;
         task.status = status;
 
         if (previousStatus !== status) {
@@ -1362,6 +1420,7 @@
         tags,
         dueDate,
         priority,
+        projectId,
         status,
         createdAt,
         completedAt: status === 'done' ? createdAt : null,
@@ -2055,6 +2114,29 @@
     searchInput.focus();
   });
 
+  window.addEventListener('flowday:project-filter-change', (event) => {
+    const value = event.detail?.projectId || 'all';
+    filters.projectId = value;
+    writeUrlState();
+    applyFiltersToDom();
+  });
+
+  function reconcileProjectFilter() {
+    const valid = filters.projectId === 'all'
+      || filters.projectId === 'none'
+      || Boolean(window.FlowdayProjects?.byId?.(filters.projectId));
+    if (!valid) {
+      filters.projectId = 'all';
+      writeUrlState();
+    }
+    if (projectFilterInput) projectFilterInput.value = filters.projectId;
+  }
+
+  window.addEventListener('flowday:projects-changed', () => {
+    reconcileProjectFilter();
+    if (!dialog.open) render();
+  });
+
   filterButtons.forEach((button) => {
     button.addEventListener('click', () => setQuickFilter(button.dataset.filter));
   });
@@ -2282,6 +2364,71 @@
     return !same;
   }
 
+  function snapshotTaskForConflict(task) {
+    if (!task) return null;
+    return {
+      ...task,
+      tags: Array.isArray(task.tags) ? [...task.tags] : [],
+      checklist: Array.isArray(task.checklist) ? task.checklist.map((item) => ({ ...item })) : []
+    };
+  }
+
+  function reportSyncConflicts(conflicts) {
+    if (!Array.isArray(conflicts) || !conflicts.length) return;
+    const localById = new Map(tasks.map((task) => [task.id, task]));
+    const enriched = conflicts.map((conflict) => ({
+      ...conflict,
+      localTask: snapshotTaskForConflict(localById.get(conflict.id))
+    }));
+    window.FlowdayConflictCenter?.report?.(enriched);
+    setSyncNote(`${conflicts.length} 个同步冲突待处理`, 'error');
+  }
+
+  async function resolveConflictKeepLocal(snapshot) {
+    if (!snapshot?.id) throw new Error('缺少本机任务快照。');
+
+    const restored = normalizeTask({
+      ...snapshot,
+      // A new client timestamp is required to pass the server stale/delete guard.
+      updatedAt: clockNow(),
+      archived: Boolean(snapshot.archived),
+      detailsLoaded: true
+    });
+    restored.updatedAt = clockNow();
+
+    const index = tasks.findIndex((task) => task.id === restored.id);
+    if (index >= 0) tasks[index] = restored;
+    else tasks.push(restored);
+
+    persistTasks();
+    sortTasks(prefs.sortMode);
+    render();
+
+    const result = await syncWithCloud();
+    const stillConflicted = Array.isArray(result?.conflicts)
+      && result.conflicts.some((conflict) => conflict.id === restored.id);
+    if (stillConflicted) {
+      const error = new Error('云端仍保留更新版本，请再次选择处理方式。');
+      reportSyncConflicts(result.conflicts.filter((conflict) => conflict.id === restored.id));
+      throw error;
+    }
+    return result;
+  }
+
+  function getPendingChangeCount() {
+    const state = loadSyncState();
+    const lastSyncMs = Date.parse(state.lastSyncAt || '');
+    const deleteCount = Object.keys(deleteQueue || {}).length;
+    if (!Number.isFinite(lastSyncMs)) return deleteCount;
+
+    const editCount = tasks.reduce((count, task) => {
+      const updatedAt = Number(task.updatedAt) || 0;
+      // Allow clock rounding between the last server response and local writes.
+      return count + (updatedAt > lastSyncMs + 2_000 ? 1 : 0);
+    }, 0);
+    return editCount + deleteCount;
+  }
+
   function scheduleCloudSync(delay = 850) {
     if (!cloudReady) return;
     window.clearTimeout(syncTimer);
@@ -2346,6 +2493,11 @@
 
       const data = await response.json();
       updateServerClock(data.serverTime);
+
+      if (Array.isArray(data.conflicts) && data.conflicts.length) {
+        reportSyncConflicts(data.conflicts);
+      }
+
       deleteQueue = {};
       saveDeleteQueue();
 
@@ -2750,6 +2902,7 @@
     return {
       query: filters.query.trim(),
       quick: filters.quick,
+      projectId: filters.projectId === 'all' ? null : filters.projectId,
       sort: prefs.sortMode
     };
   }
@@ -2759,6 +2912,7 @@
     const config = view.config || {};
     return current.query === (config.query || '') &&
       current.quick === (config.quick || 'all') &&
+      (current.projectId || null) === (config.projectId || null) &&
       current.sort === (config.sort || 'manual');
   }
 
@@ -2903,10 +3057,19 @@
 
   window.FlowdayBoard = {
     syncNow: () => syncWithCloud(),
-    getSyncState: () => ({ cloudReady, syncInFlight, deleteQueueSize: Object.keys(deleteQueue).length })
+    getSyncState: () => ({
+      cloudReady,
+      syncInFlight,
+      online: navigator.onLine,
+      deleteQueueSize: Object.keys(deleteQueue).length,
+      pendingChanges: getPendingChangeCount(),
+      captureQueueSize: window.FlowdayOfflineQueue?.count?.() || 0,
+      conflicts: window.FlowdayConflictCenter?.conflicts?.().length || 0
+    })
   };
 
   window.FlowdayBoardActions = {
+    resolveConflictKeepLocal,
     createTask: createTaskFromCapture,
     moveTask: moveTaskToStatus,
     openCreate: openCreateDialog,
@@ -2960,6 +3123,12 @@
     maybeShowDueReminder();
     window.dispatchEvent(new CustomEvent('flowday:board-ready'));
     loadSavedViews().catch(() => {});
+    window.FlowdayProjects?.load({ includeArchived: true })
+      .then(() => {
+        reconcileProjectFilter();
+        applyFiltersToDom();
+      })
+      .catch(() => {});
     initializeCloudSync().catch(() => {});
   }
 

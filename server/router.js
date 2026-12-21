@@ -9,6 +9,8 @@ import meHandler from './routes/auth/me.js';
 import passwordHandler from './routes/auth/password.js';
 import cronHealthHandler from './routes/cron/health.js';
 import genericWebhookHandler from './routes/webhooks/generic.js';
+import projectsHandler from './routes/projects/index.js';
+import projectItemHandler from './routes/projects/item.js';
 import taskSyncHandler from './routes/tasks/sync.js';
 import taskDetailHandler from './routes/tasks/detail.js';
 import taskSearchHandler from './routes/tasks/search.js';
@@ -34,7 +36,9 @@ import timeEntryTimerHandler from './routes/time-entries/timer.js';
 import timeEntryItemHandler from './routes/time-entries/item.js';
 import dailyPlanHandler from './routes/daily-plan.js';
 import dailyReportHandler from './routes/reports/daily.js';
+import periodReportHandler from './routes/reports/period.js';
 import cronDailyReportHandler from './routes/cron/daily-report.js';
+import cronWeeklyReportHandler from './routes/cron/weekly-report.js';
 import remindersHandler from './routes/reminders/index.js';
 import reminderItemHandler from './routes/reminders/item.js';
 import notificationsHandler from './routes/notifications/index.js';
@@ -138,8 +142,12 @@ function resolveRoute(pathname) {
       return dailyPlanHandler;
     case '/reports/daily':
       return dailyReportHandler;
+    case '/reports/period':
+      return periodReportHandler;
     case '/cron/daily-report':
       return cronDailyReportHandler;
+    case '/cron/weekly-report':
+      return cronWeeklyReportHandler;
     case '/reminders':
       return remindersHandler;
     case '/reminders/item':
@@ -170,6 +178,10 @@ function resolveRoute(pathname) {
       return trashHandler;
     case '/audit':
       return auditHandler;
+    case '/projects':
+      return projectsHandler;
+    case '/projects/item':
+      return projectItemHandler;
     case '/tasks/sync':
       return taskSyncHandler;
     case '/tasks/detail':

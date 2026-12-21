@@ -1,0 +1,34 @@
+name: weekly-report
+
+on:
+  schedule:
+    # Monday 08:30 Asia/Shanghai (00:30 UTC). GitHub scheduled jobs can be delayed.
+    - cron: '30 0 * * 1'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Anchor date within target week (YYYY-MM-DD), defaults to today in Asia/Shanghai'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Generate Flowday weekly report
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          REPORT_DATE: ${{ inputs.date }}
+        run: |
+          test -n "$CRON_SECRET"
+          QUERY=""
+          if [ -n "$REPORT_DATE" ]; then
+            QUERY="?date=$REPORT_DATE"
+          fi
+          curl -fsS --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://flowday-workbench.vercel.app/api/cron/weekly-report$QUERY"

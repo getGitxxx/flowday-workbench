@@ -3,10 +3,12 @@ import { sendJson, asyncHandler } from '../../../lib/http.js';
 import { query } from '../../../lib/db.js';
 
 const TABLES = [
+  ['projects', 'SELECT * FROM projects WHERE user_id=$1 ORDER BY created_at'],
   ['tasks', 'SELECT * FROM tasks WHERE user_id=$1 ORDER BY created_at'],
   ['timeEntries', 'SELECT * FROM time_entries WHERE user_id=$1 ORDER BY started_at'],
   ['dailyPlans', 'SELECT * FROM daily_plans WHERE user_id=$1 ORDER BY plan_date'],
   ['dailyReports', 'SELECT * FROM daily_reports WHERE user_id=$1 ORDER BY report_date'],
+  ['periodReports', 'SELECT * FROM period_reports WHERE user_id=$1 ORDER BY period_start'],
   ['savedViews', 'SELECT * FROM saved_views WHERE user_id=$1 ORDER BY created_at'],
   ['externalObjects', 'SELECT * FROM external_objects WHERE user_id=$1 ORDER BY created_at'],
   ['attachments', 'SELECT * FROM attachments WHERE user_id=$1 ORDER BY created_at'],
@@ -18,12 +20,36 @@ const TABLES = [
                   WHERE t.user_id=$1 ORDER BY te.created_at`]
 ];
 
+const DATE_ONLY_KEYS = new Set([
+  'due_date',
+  'plan_date',
+  'report_date',
+  'period_start',
+  'period_end'
+]);
+
+const shanghaiDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
 function serialize(row) {
   const out = {};
   for (const [key, value] of Object.entries(row)) {
-    if (value instanceof Date) out[key] = value.toISOString();
-    else if (typeof value === 'bigint') out[key] = Number(value);
-    else out[key] = value;
+    if (value instanceof Date && DATE_ONLY_KEYS.has(key)) {
+      // pg returns DATE as a local-midnight Date. ISO serialization can move
+      // it to the previous day in Asia/Shanghai, so format the calendar date
+      // in the product timezone explicitly.
+      out[key] = shanghaiDateFormatter.format(value);
+    } else if (value instanceof Date) {
+      out[key] = value.toISOString();
+    } else if (typeof value === 'bigint') {
+      out[key] = Number(value);
+    } else {
+      out[key] = value;
+    }
   }
   return out;
 }
