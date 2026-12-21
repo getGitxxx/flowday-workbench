@@ -38,6 +38,7 @@ import cronDailyReportHandler from './routes/cron/daily-report.js';
 import remindersHandler from './routes/reminders/index.js';
 import reminderItemHandler from './routes/reminders/item.js';
 import notificationsHandler from './routes/notifications/index.js';
+import notificationSettingsHandler from './routes/settings/notifications.js';
 import recurringHandler from './routes/recurring/index.js';
 import calendarTokensHandler from './routes/calendar/tokens.js';
 import calendarFeedHandler from './routes/calendar/feed.js';
@@ -145,6 +146,8 @@ function resolveRoute(pathname) {
       return reminderItemHandler;
     case '/notifications':
       return notificationsHandler;
+    case '/settings/notifications':
+      return notificationSettingsHandler;
     case '/recurring':
       return recurringHandler;
     case '/calendar/tokens':

@@ -2,7 +2,11 @@ import { requireCronSecret } from '../../../lib/auth.js';
 import { sendJson, sendError, asyncHandler } from '../../../lib/http.js';
 import { query, withTransaction } from '../../../lib/db.js';
 import { getOwnerUserId } from '../../../lib/github.js';
-import { createOrRetryNotification, notificationDedupeKey } from '../../../lib/notifications.js';
+import {
+  createOrRetryNotification,
+  dispatchEventNotifications,
+  notificationDedupeKey
+} from '../../../lib/notifications.js';
 import { processRecurringTasks } from '../../../lib/recurring.js';
 
 export default asyncHandler(async function cronReminders(req, res) {
@@ -42,12 +46,11 @@ export default asyncHandler(async function cronReminders(req, res) {
       const body = payload.note
         || (reminder.task_id ? '你有一个任务需要处理。' : '这是一条 Flowday 提醒。');
 
-      const result = await withTransaction(async (client) =>
-        createOrRetryNotification(client, {
+      const delivery = await withTransaction(async (client) =>
+        dispatchEventNotifications(client, {
           userId: reminder.user_id,
+          eventType: 'reminder.due',
           reminderId: reminder.id,
-          channel: reminder.channel,
-          destination: payload.destination || null,
           title,
           body,
           dedupeKey,
@@ -55,7 +58,27 @@ export default asyncHandler(async function cronReminders(req, res) {
         })
       );
 
-      if (result.delivered || result.skipped) {
+      // Legacy per-reminder webhook destination still takes precedence when
+      // explicitly supplied by an old client; settings channels fan out separately.
+      if (reminder.channel === 'webhook' && payload.destination) {
+        const legacy = await withTransaction((client) =>
+          createOrRetryNotification(client, {
+            userId: reminder.user_id,
+            reminderId: reminder.id,
+            channel: 'webhook',
+            destination: payload.destination,
+            title,
+            body,
+            dedupeKey: `${dedupeKey}:legacy-webhook`,
+            payload: { ...payload, kind: reminder.kind, taskId: reminder.task_id }
+          })
+        );
+        delivery.results.push(legacy);
+        if (!legacy.delivered && !legacy.skipped) delivery.failed += 1;
+      }
+
+      const hasFailure = delivery.failed > 0;
+      if (!hasFailure) {
         await query(
           `UPDATE reminders
               SET status='sent',
@@ -71,9 +94,10 @@ export default asyncHandler(async function cronReminders(req, res) {
 
       details.push({
         reminderId: reminder.id,
-        notificationId: result.notification.id,
-        status: result.notification.status,
-        attempts: result.notification.attempts
+        channels: delivery.total,
+        delivered: delivery.delivered,
+        failed: delivery.failed,
+        notificationIds: delivery.results.map((item) => item.notification?.id).filter(Boolean)
       });
     } catch (error) {
       failed += 1;

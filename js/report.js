@@ -522,11 +522,11 @@
     }
   }
 
-  function openDialog(tab = 'plan') {
+  function openDialog(tab = 'plan', options = {}) {
     if (!dialog) buildDialog();
     lastFocused = document.activeElement;
     state.tab = tab;
-    state.date = localDate();
+    state.date = options.date || localDate();
     if (!dialog.open) dialog.showModal();
     render();
     loadActiveTab();
@@ -539,7 +539,27 @@
   }
 
   function handleDeepLink() {
-    const taskId = new URLSearchParams(location.search).get('task');
+    const params = new URLSearchParams(location.search);
+    const taskId = params.get('task');
+    const reportDate = params.get('report');
+
+    if (reportDate && /^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries += 1;
+        if (window.FlowdayAuth?.getUser?.()) {
+          clearInterval(timer);
+          openDialog('report', { date: reportDate });
+          const url = new URL(location.href);
+          url.searchParams.delete('report');
+          history.replaceState({}, '', url);
+        } else if (tries > 24) {
+          clearInterval(timer);
+        }
+      }, 500);
+      return;
+    }
+
     if (!taskId) return;
     let tries = 0;
     const timer = setInterval(() => {

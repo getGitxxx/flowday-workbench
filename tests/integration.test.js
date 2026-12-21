@@ -72,8 +72,8 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
       assert.ok(names.includes(name), `missing ${name}`);
     }
     const migrations = await query(`SELECT count(*)::int count, max(filename) latest FROM schema_migrations`);
-    assert.ok(migrations.rows[0].count >= 4);
-    assert.match(migrations.rows[0].latest, /0004/);
+    assert.ok(migrations.rows[0].count >= 5);
+    assert.match(migrations.rows[0].latest, /0005/);
   });
 
   test('login rejects bad password, accepts owner cookie, and protects APIs', async () => {
@@ -774,6 +774,133 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     assert.equal(response.status, 201);
     const body = await response.json();
     assert.equal(body.task.dueDate, expected);
+  });
+
+  test('M1 encrypted push settings deliver test/report/reminder events idempotently', async (t) => {
+    const received = [];
+    const receiver = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        received.push({ url: req.url, body: raw });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ code: 0 }));
+      });
+    });
+    await new Promise((resolve) => receiver.listen(0, '127.0.0.1', resolve));
+    const receiverPort = receiver.address().port;
+    const destination = `http://127.0.0.1:${receiverPort}/hook/secret-path-token?token=query-secret`;
+
+    t.after(async () => {
+      await new Promise((resolve) => receiver.close(resolve));
+      await query(`DELETE FROM notification_settings WHERE user_id=$1`, [ownerId]);
+    });
+
+    const unauth = await fetch(`${baseUrl}/api/settings/notifications`);
+    assert.equal(unauth.status, 401);
+
+    const save = await api('/api/settings/notifications', {
+      method: 'PUT',
+      body: JSON.stringify({
+        channels: [{
+          type: 'webhook',
+          name: 'M1 Test Hook',
+          destination,
+          events: ['reminder.due', 'report.daily']
+        }]
+      })
+    });
+    assert.equal(save.status, 200);
+    const channelId = save.body.channels[0].id;
+
+    const encryptedRow = await query(
+      `SELECT encrypted_config FROM notification_settings WHERE user_id=$1`,
+      [ownerId]
+    );
+    assert.match(encryptedRow.rows[0].encrypted_config, /^v1\./);
+    assert.equal(encryptedRow.rows[0].encrypted_config.includes('secret-path-token'), false);
+    assert.equal(encryptedRow.rows[0].encrypted_config.includes('query-secret'), false);
+
+    const settings = await api('/api/settings/notifications');
+    assert.equal(settings.status, 200);
+    assert.equal(settings.body.channels[0].destinationConfigured, true);
+    assert.match(settings.body.channels[0].destinationMasked, /127\.0\.0\.1/);
+    assert.doesNotMatch(settings.body.channels[0].destinationMasked, /secret-path-token/);
+    assert.doesNotMatch(settings.body.channels[0].destinationMasked, /query-secret/);
+
+    const testMessage = await api('/api/settings/notifications', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'test', channelId })
+    });
+    assert.equal(testMessage.status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(received.length, 1);
+    assert.match(received[0].body, /Flowday 通知测试/);
+
+    const cronSecret = process.env.CRON_SECRET;
+    const reportDate = '2099-01-03';
+    const reportCron = await fetch(
+      `${baseUrl}/api/cron/daily-report?date=${reportDate}`,
+      { headers: { authorization: `Bearer ${cronSecret}` } }
+    );
+    assert.equal(reportCron.status, 200);
+    const reportBody = await reportCron.json();
+    assert.equal(reportBody.push.channels >= 1, true);
+    assert.equal(reportBody.push.failed, 0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const afterFirstReport = received.length;
+    assert.ok(received.some((item) => item.body.includes('日报已生成')));
+
+    const reportCronRetry = await fetch(
+      `${baseUrl}/api/cron/daily-report?date=${reportDate}`,
+      { headers: { authorization: `Bearer ${cronSecret}` } }
+    );
+    assert.equal(reportCronRetry.status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(received.length, afterFirstReport);
+
+    const reportNotifications = await query(
+      `SELECT count(*)::int count FROM notifications
+        WHERE user_id=$1 AND dedupe_key LIKE $2`,
+      [ownerId, `daily-report:${ownerId}:${reportDate}:%`]
+    );
+    assert.equal(reportNotifications.rows[0].count, 1);
+
+    const reminderId = crypto.randomUUID();
+    await query(
+      `INSERT INTO reminders (id,user_id,task_id,kind,remind_at,status,channel,payload)
+       VALUES ($1,$2,NULL,'custom',now()-interval '5 minute','pending','in_app',$3::jsonb)`,
+      [reminderId, ownerId, JSON.stringify({ title: 'M1_REMINDER_MARKER', note: 'push me' })]
+    );
+    const reminderCron = await fetch(`${baseUrl}/api/cron/reminders`, {
+      headers: { authorization: `Bearer ${cronSecret}` }
+    });
+    assert.equal([200, 207].includes(reminderCron.status), true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(received.some((item) => item.body.includes('M1_REMINDER_MARKER')));
+
+    // Turning report.daily off must stop report fan-out for a new date.
+    const disabled = await api('/api/settings/notifications', {
+      method: 'PUT',
+      body: JSON.stringify({
+        channels: [{
+          id: channelId,
+          type: 'webhook',
+          name: 'M1 Test Hook',
+          events: ['reminder.due']
+        }]
+      })
+    });
+    assert.equal(disabled.status, 200);
+
+    const mutedDate = '2099-01-04';
+    const mutedCron = await fetch(
+      `${baseUrl}/api/cron/daily-report?date=${mutedDate}`,
+      { headers: { authorization: `Bearer ${cronSecret}` } }
+    );
+    const mutedBody = await mutedCron.json();
+    assert.equal(mutedCron.status, 200);
+    assert.equal(mutedBody.push.channels, 0);
   });
 });
 

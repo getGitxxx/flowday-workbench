@@ -1,7 +1,14 @@
 (() => {
   'use strict';
 
-  const state = { tab: 'notifications', notifications: [], reminders: [], recurring: [] };
+  const state = {
+    tab: 'notifications',
+    notifications: [],
+    reminders: [],
+    recurring: [],
+    pushSettings: null,
+    pushDrafts: []
+  };
   let dialog;
   let body;
   let badgeTimer;
@@ -84,6 +91,7 @@
           <div class="daily-tabs">
             <button type="button" class="daily-tab active" data-tab="notifications">通知</button>
             <button type="button" class="daily-tab" data-tab="reminders">提醒规则</button>
+            <button type="button" class="daily-tab" data-tab="push">推送设置</button>
             <button type="button" class="daily-tab" data-tab="recurring">周期任务</button>
             <button type="button" class="daily-tab" data-tab="calendar">日历订阅</button>
           </div>
@@ -108,6 +116,7 @@
   async function loadTab() {
     if (state.tab === 'notifications') await loadNotifications();
     if (state.tab === 'reminders') await loadReminders();
+    if (state.tab === 'push') await loadPushSettings();
     if (state.tab === 'recurring') await loadRecurring();
     if (state.tab === 'calendar') renderCalendar();
   }
@@ -246,6 +255,179 @@
       });
       await loadReminders();
     }));
+  }
+
+  async function loadPushSettings() {
+    setMessage('加载推送设置…');
+    try {
+      const data = await request('/api/settings/notifications');
+      state.pushSettings = data;
+      state.pushDrafts = (data.channels || []).map((channel) => ({
+        id: channel.id,
+        type: channel.type,
+        name: channel.name,
+        enabled: channel.enabled,
+        events: [...(channel.events || [])],
+        destination: '',
+        secret: '',
+        destinationMasked: channel.destinationMasked,
+        destinationConfigured: channel.destinationConfigured,
+        hasSecret: channel.hasSecret
+      }));
+      renderPushSettings();
+      setMessage('外部 Webhook 和飞书配置会加密保存；地址仅显示脱敏摘要。');
+    } catch (error) {
+      setMessage(error.message, 'error');
+    }
+  }
+
+  function pushEventOptions(selected) {
+    const options = state.pushSettings?.eventOptions || [
+      { value: 'reminder.due', label: '到期与自定义提醒' },
+      { value: 'report.daily', label: '每日日报生成' }
+    ];
+    return options.map((option) => `
+      <label class="push-event-check">
+        <input type="checkbox" value="${escapeHtml(option.value)}"
+          ${selected.includes(option.value) ? 'checked' : ''}>
+        <span>${escapeHtml(option.label)}</span>
+      </label>`).join('');
+  }
+
+  function renderPushSettings() {
+    const drafts = state.pushDrafts;
+    body.innerHTML = `
+      <section class="push-settings card-soft">
+        <h3>外部推送渠道</h3>
+        <p>配置飞书自定义机器人或兼容 JSON Webhook。应用内通知始终保留；每个渠道可单独选择事件。</p>
+        <div class="push-channel-list">
+          ${drafts.map((channel, index) => `
+            <article class="push-channel-card" data-index="${index}">
+              <div class="push-channel-head">
+                <input class="push-name" type="text" maxlength="40" value="${escapeHtml(channel.name)}" placeholder="渠道名称" aria-label="渠道名称">
+                <label class="push-enabled"><input type="checkbox" class="push-toggle" ${channel.enabled ? 'checked' : ''}> 启用</label>
+                <button type="button" class="text-danger push-remove">删除</button>
+              </div>
+              <div class="form-grid push-grid">
+                <select class="push-type" aria-label="渠道类型">
+                  <option value="feishu" ${channel.type === 'feishu' ? 'selected' : ''}>飞书机器人</option>
+                  <option value="webhook" ${channel.type === 'webhook' ? 'selected' : ''}>通用 Webhook</option>
+                </select>
+                <input class="push-destination" type="url" autocomplete="off"
+                  placeholder="${channel.destinationConfigured ? `已保存 ${escapeHtml(channel.destinationMasked)}；留空保持不变` : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'}"
+                  value="${escapeHtml(channel.destination)}" aria-label="Webhook 地址">
+                <input class="push-secret" type="password" autocomplete="new-password"
+                  placeholder="${channel.hasSecret ? '签名 Secret 已保存；留空保持不变' : '签名 Secret（可选）'}"
+                  value="${escapeHtml(channel.secret)}" aria-label="签名 Secret">
+              </div>
+              <fieldset class="push-events">
+                <legend>推送事件</legend>
+                ${pushEventOptions(channel.events)}
+              </fieldset>
+              ${channel.id && channel.destinationConfigured ? `
+                <div class="form-actions">
+                  <button type="button" class="push-test" data-channel-id="${escapeHtml(channel.id)}">发送测试消息</button>
+                </div>` : '<p class="push-hint">保存后可发送测试消息。</p>'}
+            </article>`).join('')}
+        </div>
+        <div class="form-actions">
+          <button type="button" id="addPushChannel">新增渠道</button>
+          <button type="button" class="primary" id="savePushSettings">保存推送设置</button>
+        </div>
+      </section>`;
+
+    const syncDraft = (index, patch) => {
+      state.pushDrafts[index] = { ...state.pushDrafts[index], ...patch };
+    };
+
+    body.querySelectorAll('.push-channel-card').forEach((card) => {
+      const index = Number(card.dataset.index);
+      card.querySelector('.push-name').addEventListener('input', (event) => {
+        syncDraft(index, { name: event.target.value });
+      });
+      card.querySelector('.push-type').addEventListener('change', (event) => {
+        syncDraft(index, { type: event.target.value });
+      });
+      card.querySelector('.push-destination').addEventListener('input', (event) => {
+        syncDraft(index, { destination: event.target.value.trim() });
+      });
+      card.querySelector('.push-secret').addEventListener('input', (event) => {
+        syncDraft(index, { secret: event.target.value.trim() });
+      });
+      card.querySelector('.push-toggle').addEventListener('change', (event) => {
+        syncDraft(index, { enabled: event.target.checked });
+      });
+      card.querySelectorAll('.push-events input').forEach((checkbox) => {
+        checkbox.addEventListener('change', () => {
+          const events = [...card.querySelectorAll('.push-events input:checked')].map((el) => el.value);
+          syncDraft(index, { events });
+        });
+      });
+      card.querySelector('.push-remove').addEventListener('click', () => {
+        state.pushDrafts.splice(index, 1);
+        renderPushSettings();
+      });
+      card.querySelector('.push-test')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        setMessage('正在发送测试消息…');
+        try {
+          await request('/api/settings/notifications', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'test', channelId: button.dataset.channelId })
+          });
+          setMessage('测试消息已投递，请检查对应渠道。', 'success');
+        } catch (error) {
+          setMessage(error.message, 'error');
+        } finally {
+          button.disabled = false;
+        }
+      });
+    });
+
+    body.querySelector('#addPushChannel').addEventListener('click', () => {
+      state.pushDrafts.push({
+        id: null,
+        type: 'feishu',
+        name: '',
+        enabled: true,
+        events: ['reminder.due', 'report.daily'],
+        destination: '',
+        secret: '',
+        destinationConfigured: false,
+        hasSecret: false
+      });
+      renderPushSettings();
+    });
+
+    body.querySelector('#savePushSettings').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const channels = state.pushDrafts.map((channel) => {
+          const payload = {
+            type: channel.type,
+            name: channel.name,
+            enabled: channel.enabled,
+            events: channel.events
+          };
+          if (channel.id) payload.id = channel.id;
+          if (channel.destination) payload.destination = channel.destination;
+          if (channel.secret) payload.secret = channel.secret;
+          return payload;
+        });
+
+        await request('/api/settings/notifications', {
+          method: 'PUT',
+          body: JSON.stringify({ channels })
+        });
+        setMessage('推送设置已保存。', 'success');
+        await loadPushSettings();
+      } catch (error) {
+        setMessage(error.message, 'error');
+        button.disabled = false;
+      }
+    });
   }
 
   async function loadRecurring() {
