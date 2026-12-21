@@ -33,6 +33,7 @@
     done: document.querySelector('#legendDone')
   };
   const storageNote = document.querySelector('#storageNote');
+  const pendingSyncNote = document.querySelector('#pendingSyncNote');
   const dateElement = document.querySelector('#todayDate');
 
   const columnElements = {};
@@ -467,6 +468,7 @@
   function setSyncNote(message, state = 'idle') {
     storageNote.textContent = message;
     storageNote.dataset.syncState = state;
+    updatePendingSyncNote();
   }
 
   /* ----------------------------- 示例、读取与标准化 ----------------------------- */
@@ -1044,6 +1046,7 @@
       });
     }
 
+    updatePendingSyncNote();
     window.dispatchEvent(new CustomEvent('flowday:board-rendered'));
   }
 
@@ -2137,6 +2140,11 @@
     if (!dialog.open) render();
   });
 
+  window.addEventListener('flowday:capture-queue-changed', updatePendingSyncNote);
+  window.addEventListener('flowday:conflicts-changed', updatePendingSyncNote);
+  window.addEventListener('online', updatePendingSyncNote);
+  window.addEventListener('offline', updatePendingSyncNote);
+
   filterButtons.forEach((button) => {
     button.addEventListener('click', () => setQuickFilter(button.dataset.filter));
   });
@@ -2427,6 +2435,22 @@
       return count + (updatedAt > lastSyncMs + 2_000 ? 1 : 0);
     }, 0);
     return editCount + deleteCount;
+  }
+
+  function updatePendingSyncNote() {
+    if (!pendingSyncNote) return;
+    const parts = [];
+    if (!navigator.onLine) parts.push('当前离线');
+    const pendingChanges = cloudReady ? getPendingChangeCount() : 0;
+    if (pendingChanges > 0) parts.push(`${pendingChanges} 项编辑/删除待同步`);
+    const captureCount = window.FlowdayOfflineQueue?.count?.() || 0;
+    if (captureCount > 0) parts.push(`${captureCount} 条捕获待重放`);
+    const conflictCount = window.FlowdayConflictCenter?.conflicts?.().length || 0;
+    if (conflictCount > 0) parts.push(`${conflictCount} 个冲突待处理`);
+
+    pendingSyncNote.textContent = parts.join(' · ');
+    pendingSyncNote.hidden = parts.length === 0;
+    pendingSyncNote.dataset.tone = conflictCount ? 'error' : navigator.onLine ? 'pending' : 'warning';
   }
 
   function scheduleCloudSync(delay = 850) {

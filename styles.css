@@ -5227,6 +5227,32 @@ button.primary,
   font-variant-numeric: tabular-nums;
 }
 
+.footer-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pending-sync-note {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(17, 24, 18, .07);
+  color: #65501e;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.pending-sync-note[data-tone="error"] {
+  color: #8a3029;
+  background: rgba(155, 58, 50, .1);
+}
+
+.pending-sync-note[data-tone="warning"] {
+  color: #8a5a16;
+  background: rgba(174, 122, 32, .12);
+}
+
 .capture-queue-badge,
 .conflict-count-badge {
   display: inline-flex;
