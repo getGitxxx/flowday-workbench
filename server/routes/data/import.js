@@ -284,7 +284,28 @@ export default asyncHandler(async function fullImport(req, res) {
       counts.projects += 1;
     }
 
+    const mappedTaskIds = normalizedTasks.map((task) => task.id);
+
+    // A previous replace of a different backup set may have retired these
+    // deterministic IDs. Restoring a backup must pardon the IDs that this
+    // import is explicitly recreating.
+    if (mappedTaskIds.length) {
+      await client.query(
+        `DELETE FROM retired_task_ids
+          WHERE user_id=$1 AND task_id = ANY($2::text[])`,
+        [user.id, mappedTaskIds]
+      );
+    }
+
     const syncResult = await syncTasks(client, user, normalizedTasks, []);
+    const retiredRejects = (syncResult.conflicts || [])
+      .filter((conflict) => conflict.reason === 'id_retired');
+    if (retiredRejects.length) {
+      const error = new Error('部分导入任务 ID 仍处于退役状态，已回滚以避免数据不完整。');
+      error.statusCode = 409;
+      error.code = 'IMPORT_ID_RETIRED';
+      throw error;
+    }
     counts.tasks = syncResult.upserted;
 
     // syncTasks models active tasks; restore archive/deletion state from export.

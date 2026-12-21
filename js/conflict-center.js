@@ -5,7 +5,9 @@
   const STORAGE_KEY = 'flowday.conflictCenter.v1';
 
   const state = { userId: null };
-  let conflicts = load(STORAGE_KEY);
+  const legacyConflicts = load(STORAGE_KEY);
+  let legacyConsumed = false;
+  let conflicts = legacyConflicts;
   let button;
   let badge;
   let dialog;
@@ -32,13 +34,14 @@
     const target = load(targetKey);
     const known = new Set(target.map(keyOf));
     const merged = [...target];
-    if (nextUserId) {
-      for (const item of conflicts) {
+    if (nextUserId && !legacyConsumed) {
+      for (const item of legacyConflicts) {
         if (!known.has(keyOf(item))) {
           merged.push(item);
           known.add(keyOf(item));
         }
       }
+      legacyConsumed = true;
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch {}
@@ -194,7 +197,9 @@
         const copyAsNew = document.createElement('button');
         copyAsNew.type = 'button';
         copyAsNew.className = 'btn btn-quiet';
-        copyAsNew.textContent = '将本机副本另存为新任务';
+        copyAsNew.textContent = item.localTask?.detailsLoaded === false
+          ? '另存本机摘要为新任务（未加载详情）'
+          : '将本机副本另存为新任务';
         copyAsNew.addEventListener('click', async () => {
           copyAsNew.disabled = true;
           try {

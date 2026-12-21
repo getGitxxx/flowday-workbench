@@ -1,5 +1,5 @@
 /* Flowday offline app shell. Never caches /api/, auth or private responses. */
-const CACHE_VERSION = 'flowday-shell-v6-20261221-review-fixes';
+const CACHE_VERSION = 'flowday-shell-v7-20261221-import-restore';
 const CORE_ASSETS = [
   '/',
   '/index.html',

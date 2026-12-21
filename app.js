@@ -2146,7 +2146,10 @@
   window.addEventListener('offline', updatePendingSyncNote);
   window.addEventListener('storage', (event) => {
     if (event.key === 'flowday.cloudResetAt' && event.newValue) {
-      reloadTasksFromCloud().catch(() => {});
+      // Do not blindly replace this tab's local state. A normal sync detects
+      // retired/changed IDs, preserves local snapshots in the conflict center,
+      // and lets the user choose cloud refresh or "save as new task".
+      syncWithCloud().catch(() => {});
       window.FlowdayProjects?.load({ force: true, includeArchived: true }).catch(() => {});
     }
   });

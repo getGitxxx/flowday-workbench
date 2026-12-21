@@ -5,9 +5,12 @@
   const STORAGE_KEY = 'flowday.captureOutbox.v1';
   const MAX_ITEMS = 100;
 
+  const legacyItems = load(STORAGE_KEY);
+  let legacyConsumed = false;
+
   const state = {
     userId: null,
-    items: load(STORAGE_KEY),
+    items: legacyItems,
     processing: false,
     online: navigator.onLine,
     lastInfo: ''
@@ -45,17 +48,19 @@
     const knownNonces = new Set(targetItems.map((item) => item.clientNonce));
     const merged = [...targetItems];
 
-    // Migrate the pre-account-scoped global queue once, without leaking it to
-    // another account after the scoped copy has been written.
-    if (nextUserId) {
-      for (const item of state.items) {
+    // Migrate the pre-account-scoped global queue only for the first account
+    // authenticated in this page session. Later account switches must load
+    // only the target account's queue, not the previous user's in-memory items.
+    if (nextUserId && !legacyConsumed) {
+      for (const item of legacyItems) {
         if (!knownNonces.has(item.clientNonce)) {
           merged.push(item);
           knownNonces.add(item.clientNonce);
         }
       }
+      legacyConsumed = true;
       try {
-        if (localStorage.getItem(previousGlobalKey)) localStorage.removeItem(previousGlobalKey);
+        localStorage.removeItem(previousGlobalKey);
       } catch {}
     }
 

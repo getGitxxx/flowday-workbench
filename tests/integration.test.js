@@ -1215,6 +1215,34 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     );
     assert.equal(resurrected.rows[0].count, 0);
 
+    // Simulate a different backup replace that retired the current mapped IDs.
+    // Restoring this backup again must pardon those IDs instead of importing 0 tasks.
+    const mappedCurrent = await query(
+      `SELECT id FROM tasks
+        WHERE user_id=$1 AND title='M2_WEEK_INSIDE_MARKER'`,
+      [ownerId]
+    );
+    assert.equal(mappedCurrent.rowCount, 1);
+    await query(
+      `INSERT INTO retired_task_ids (user_id, task_id, reason)
+       VALUES ($1,$2,'import_replace')
+       ON CONFLICT DO NOTHING`,
+      [ownerId, mappedCurrent.rows[0].id]
+    );
+
+    const restoreAgain = await api('/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...exported, mode: 'replace', confirm: true })
+    });
+    assert.equal(restoreAgain.status, 200);
+    assert.ok(restoreAgain.body.counts.tasks >= 1);
+    const restoredAgain = await query(
+      `SELECT count(*)::int count FROM tasks
+        WHERE user_id=$1 AND title='M2_WEEK_INSIDE_MARKER'`,
+      [ownerId]
+    );
+    assert.equal(restoredAgain.rows[0].count, 1);
+
     await query(`DELETE FROM users WHERE id=$1`, [otherUserId]);
   });
 
