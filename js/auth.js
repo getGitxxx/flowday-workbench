@@ -133,13 +133,19 @@
     getUser: () => currentUser,
     logout,
     async request(input, init = {}) {
+      const headers = new Headers(init.headers || {});
+      if (
+        init.body
+        && !(init.body instanceof FormData)
+        && !headers.has('content-type')
+      ) {
+        headers.set('content-type', 'application/json');
+      }
+
       const response = await fetch(input, {
         credentials: 'same-origin',
         ...init,
-        headers: {
-          ...(init.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
-          ...(init.headers || {})
-        }
+        headers
       });
 
       if (response.status === 401) {

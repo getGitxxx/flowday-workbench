@@ -112,10 +112,9 @@
   }
 
   async function mutate(path, options) {
-    const response = await request(path, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options
-    });
+    // FlowdayAuth.request sets JSON content-type automatically; setting it
+    // here too can create duplicate case-different headers in production.
+    const response = await request(path, options);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       throw new Error(data?.error?.message || `请求失败（${response.status}）`);
