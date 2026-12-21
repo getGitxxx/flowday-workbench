@@ -1183,11 +1183,16 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     );
 
     const importedDue = await query(
-      `SELECT due_date::text FROM tasks
+      `SELECT due_date::text,
+              to_char(completed_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD HH24') AS completed_local,
+              to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD HH24') AS created_local
+         FROM tasks
         WHERE user_id=$1 AND title='M2_WEEK_INSIDE_MARKER'`,
       [ownerId]
     );
     assert.equal(importedDue.rows[0].due_date, '2099-05-20');
+    assert.equal(importedDue.rows[0].completed_local, '2099-05-18 02');
+    assert.equal(importedDue.rows[0].created_local, '2099-05-18 02');
 
     // An old client/offline queue still holding pre-import IDs must not insert
     // them after replace, even with a very new client timestamp.

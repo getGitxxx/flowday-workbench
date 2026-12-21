@@ -103,7 +103,7 @@ export default asyncHandler(async function fullImport(req, res) {
       : rawDueDate;
     const task = normalizeIncomingTask({
       ...raw,
-      updatedAt: raw.updated_at || raw.updatedAt || raw.client_updated_at,
+      updatedAt: raw.client_updated_at || raw.updated_at || raw.updatedAt,
       createdAt: raw.created_at || raw.createdAt,
       dueDate,
       completedAt: raw.completed_at ?? raw.completedAt,
