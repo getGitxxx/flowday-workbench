@@ -2144,6 +2144,12 @@
   window.addEventListener('flowday:conflicts-changed', updatePendingSyncNote);
   window.addEventListener('online', updatePendingSyncNote);
   window.addEventListener('offline', updatePendingSyncNote);
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'flowday.cloudResetAt' && event.newValue) {
+      reloadTasksFromCloud().catch(() => {});
+      window.FlowdayProjects?.load({ force: true, includeArchived: true }).catch(() => {});
+    }
+  });
 
   filterButtons.forEach((button) => {
     button.addEventListener('click', () => setQuickFilter(button.dataset.filter));
@@ -2395,13 +2401,18 @@
   async function resolveConflictKeepLocal(snapshot) {
     if (!snapshot?.id) throw new Error('缺少本机任务快照。');
 
+    const hadLoadedDetails = snapshot.detailsLoaded === true;
     const restored = normalizeTask({
       ...snapshot,
       // A new client timestamp is required to pass the server stale/delete guard.
       updatedAt: clockNow(),
       archived: Boolean(snapshot.archived),
-      detailsLoaded: true
+      // Keep false for lazy-loaded summaries. The sync payload then omits
+      // markdown/checklist and the server preserves existing large fields via
+      // COALESCE instead of overwriting them with empty values.
+      detailsLoaded: hadLoadedDetails
     });
+    restored.detailsLoaded = hadLoadedDetails;
     restored.updatedAt = clockNow();
 
     const index = tasks.findIndex((task) => task.id === restored.id);
@@ -2421,6 +2432,25 @@
       throw error;
     }
     return result;
+  }
+
+  async function recreateRetiredTask(snapshot) {
+    if (!snapshot?.title) throw new Error('本机副本缺少任务标题。');
+    const hadLoadedDetails = snapshot.detailsLoaded === true;
+    const recreated = normalizeTask({
+      ...snapshot,
+      id: uid(),
+      createdAt: clockNow(),
+      updatedAt: clockNow(),
+      detailsLoaded: hadLoadedDetails
+    });
+    recreated.detailsLoaded = hadLoadedDetails;
+    tasks.push(recreated);
+    persistTasks();
+    sortTasks(prefs.sortMode);
+    render();
+    await syncWithCloud();
+    return recreated;
   }
 
   function getPendingChangeCount() {
@@ -3094,6 +3124,7 @@
 
   window.FlowdayBoardActions = {
     resolveConflictKeepLocal,
+    recreateRetiredTask,
     createTask: createTaskFromCapture,
     moveTask: moveTaskToStatus,
     openCreate: openCreateDialog,

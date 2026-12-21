@@ -4,15 +4,20 @@
 
   const STORAGE_KEY = 'flowday.conflictCenter.v1';
 
-  let conflicts = load();
+  const state = { userId: null };
+  let conflicts = load(STORAGE_KEY);
   let button;
   let badge;
   let dialog;
   let listElement;
 
-  function load() {
+  function storageKey() {
+    return state.userId ? `${STORAGE_KEY}:${state.userId}` : STORAGE_KEY;
+  }
+
+  function load(key = storageKey()) {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.filter((item) => item && item.id) : [];
     } catch {
@@ -20,9 +25,33 @@
     }
   }
 
+  function switchUser(userId) {
+    const nextUserId = userId ? String(userId) : null;
+    if (nextUserId === state.userId) return;
+    const targetKey = nextUserId ? `${STORAGE_KEY}:${nextUserId}` : STORAGE_KEY;
+    const target = load(targetKey);
+    const known = new Set(target.map(keyOf));
+    const merged = [...target];
+    if (nextUserId) {
+      for (const item of conflicts) {
+        if (!known.has(keyOf(item))) {
+          merged.push(item);
+          known.add(keyOf(item));
+        }
+      }
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {}
+    }
+    state.userId = nextUserId;
+    conflicts = merged;
+    persist();
+    renderList();
+  }
+
   function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(conflicts));
+      localStorage.setItem(storageKey(), JSON.stringify(conflicts));
     } catch {
       // Ignore quota errors; conflicts remain in memory for this session.
     }
@@ -123,16 +152,19 @@
       head.className = 'conflict-head';
       const titleElement = document.createElement('h4');
       titleElement.textContent = title;
+      const isRetired = item.retired || item.reason === 'id_retired';
       const badgeElement = document.createElement('span');
       badgeElement.className = 'conflict-reason';
-      badgeElement.textContent = item.deleted ? '云端已删除' : '云端有更新';
+      badgeElement.textContent = isRetired ? '导入后ID已重建' : item.deleted ? '云端已删除' : '云端有更新';
       head.append(titleElement, badgeElement);
 
       const meta = document.createElement('p');
       meta.className = 'conflict-meta';
-      meta.textContent = item.deleted
-        ? `云端删除时间：${formatTime(item.serverUpdatedAt)}；本机保留有未同步修改。`
-        : `本机更新：${formatTime(item.localTask?.updatedAt)} · 云端更新：${formatTime(item.serverUpdatedAt || item.serverTask?.updatedAt)}`;
+      meta.textContent = isRetired
+        ? '整包导入/替换后任务 ID 已重新映射。旧设备或离线队列不能再用原 ID 写回；请刷新到云端数据，或将本机副本另存为新任务。'
+        : item.deleted
+          ? `云端删除时间：${formatTime(item.serverUpdatedAt)}；本机保留有未同步修改。`
+          : `本机更新：${formatTime(item.localTask?.updatedAt)} · 云端更新：${formatTime(item.serverUpdatedAt || item.serverTask?.updatedAt)}`;
 
       const error = document.createElement('p');
       error.className = 'conflict-error';
@@ -142,7 +174,41 @@
       const actions = document.createElement('div');
       actions.className = 'conflict-actions';
 
-      if (item.deleted) {
+      if (isRetired) {
+        const refresh = document.createElement('button');
+        refresh.type = 'button';
+        refresh.className = 'btn btn-primary';
+        refresh.textContent = '使用云端数据刷新';
+        refresh.addEventListener('click', async () => {
+          refresh.disabled = true;
+          try {
+            await window.FlowdayBoardActions?.reloadTasksFromCloud?.();
+            dismiss(keyOf(item));
+          } catch (error) {
+            item.error = error?.message || '云端刷新失败，请稍后重试。';
+            refresh.disabled = false;
+            renderList();
+          }
+        });
+
+        const copyAsNew = document.createElement('button');
+        copyAsNew.type = 'button';
+        copyAsNew.className = 'btn btn-quiet';
+        copyAsNew.textContent = '将本机副本另存为新任务';
+        copyAsNew.addEventListener('click', async () => {
+          copyAsNew.disabled = true;
+          try {
+            await window.FlowdayBoardActions?.recreateRetiredTask?.(item.localTask);
+            dismiss(keyOf(item));
+          } catch (error) {
+            item.error = error?.message || '另存失败，请稍后重试。';
+            copyAsNew.disabled = false;
+            renderList();
+          }
+        });
+
+        actions.append(refresh, copyAsNew);
+      } else if (item.deleted) {
         const recreate = document.createElement('button');
         recreate.type = 'button';
         recreate.className = 'btn btn-primary';
@@ -226,12 +292,18 @@
     updateBadge();
   }
 
+  window.addEventListener('flowday:authenticated', (event) => {
+    switchUser(event.detail?.user?.id);
+  });
+
   window.FlowdayConflictCenter = {
     report: merge,
     open,
     conflicts: () => conflicts.map((item) => ({ ...item })),
     dismiss,
-    key: STORAGE_KEY
+    key: storageKey,
+    baseKey: STORAGE_KEY,
+    switchUser
   };
 
   function init() {

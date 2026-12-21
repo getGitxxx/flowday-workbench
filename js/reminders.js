@@ -301,6 +301,10 @@
       <section class="push-settings card-soft">
         <h3>外部推送渠道</h3>
         <p>配置飞书自定义机器人或兼容 JSON Webhook。应用内通知始终保留；每个渠道可单独选择事件。</p>
+        ${state.pushSettings?.decryptionError ? `
+          <p class="push-decryption-warning" role="alert">
+            原有渠道密钥无法解密（可能因 APP_SECRET 轮换）。请重新填写 Webhook/Secret 后保存。
+          </p>` : ''}
         <div class="push-channel-list">
           ${drafts.map((channel, index) => `
             <article class="push-channel-card" data-index="${index}">

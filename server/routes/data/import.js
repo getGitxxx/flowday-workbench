@@ -95,11 +95,17 @@ export default asyncHandler(async function fullImport(req, res) {
   const normalizedTasks = [];
   const taskIds = new Set();
   for (const [index, raw] of tasks.entries()) {
+    const rawDueDate = raw.due_date ?? raw.dueDate;
+    // Older exports serialized DATE columns as full ISO timestamps. Keep the
+    // calendar date prefix; normalizeIncomingTask only accepts YYYY-MM-DD.
+    const dueDate = typeof rawDueDate === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(rawDueDate)
+      ? rawDueDate.slice(0, 10)
+      : rawDueDate;
     const task = normalizeIncomingTask({
       ...raw,
       updatedAt: raw.updated_at || raw.updatedAt || raw.client_updated_at,
       createdAt: raw.created_at || raw.createdAt,
-      dueDate: raw.due_date ?? raw.dueDate,
+      dueDate,
       completedAt: raw.completed_at ?? raw.completedAt,
       archivedAt: raw.archived_at ?? raw.archivedAt,
       timeSpentMinutes: raw.time_spent_minutes ?? raw.timeSpentMinutes,
@@ -206,7 +212,19 @@ export default asyncHandler(async function fullImport(req, res) {
       tasksDeletedState: 0
     };
 
+    const retiredTaskIds = new Set(
+      tasks
+        .map((task) => (task?.id === undefined || task?.id === null ? '' : String(task.id)))
+        .filter((id) => id && id.length <= 100)
+    );
+
     if (mode === 'replace') {
+      const existingIds = await client.query(
+        `SELECT id FROM tasks WHERE user_id=$1`,
+        [user.id]
+      );
+      for (const row of existingIds.rows) retiredTaskIds.add(row.id);
+
       // task_external_links is keyed only by task/external object and has no
       // user_id column; remove links through the owned task set first.
       await client.query(
@@ -223,6 +241,21 @@ export default asyncHandler(async function fullImport(req, res) {
       ];
       for (const table of tables) {
         await client.query(`DELETE FROM ${table} WHERE user_id=$1`, [user.id]);
+      }
+
+      // Retire every pre-replace ID except the deterministic IDs created by
+      // this import. This blocks stale clients and offline queues from
+      // re-inserting the deleted dataset under its old IDs.
+      const newTaskIds = new Set(taskIdMap.values());
+      const idsToRetire = [...retiredTaskIds].filter((id) => !newTaskIds.has(id));
+      if (idsToRetire.length) {
+        await client.query(
+          `INSERT INTO retired_task_ids (user_id, task_id, reason)
+           SELECT $1, task_id, 'import_replace'
+             FROM unnest($2::text[]) AS task_id
+           ON CONFLICT (user_id, task_id) DO NOTHING`,
+          [user.id, idsToRetire]
+        );
       }
     }
 

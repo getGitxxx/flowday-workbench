@@ -6,22 +6,20 @@
   const MAX_ITEMS = 100;
 
   const state = {
-    items: load(),
+    userId: null,
+    items: load(STORAGE_KEY),
     processing: false,
     online: navigator.onLine,
     lastInfo: ''
   };
 
-  let button;
-  let badge;
-  let dialog;
-  let listElement;
-  let statusElement;
-  let textarea;
+  function storageKey() {
+    return state.userId ? `${STORAGE_KEY}:${state.userId}` : STORAGE_KEY;
+  }
 
-  function load() {
+  function load(key = storageKey()) {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(parsed)) return [];
       return parsed.filter((item) => item && typeof item.clientNonce === 'string' && typeof item.text === 'string');
@@ -30,9 +28,52 @@
     }
   }
 
+  let button;
+  let badge;
+  let dialog;
+  let listElement;
+  let statusElement;
+  let textarea;
+
+  function switchUser(userId) {
+    const nextUserId = userId ? String(userId) : null;
+    if (nextUserId === state.userId) return;
+
+    const previousGlobalKey = STORAGE_KEY;
+    const targetKey = nextUserId ? `${STORAGE_KEY}:${nextUserId}` : previousGlobalKey;
+    const targetItems = load(targetKey);
+    const knownNonces = new Set(targetItems.map((item) => item.clientNonce));
+    const merged = [...targetItems];
+
+    // Migrate the pre-account-scoped global queue once, without leaking it to
+    // another account after the scoped copy has been written.
+    if (nextUserId) {
+      for (const item of state.items) {
+        if (!knownNonces.has(item.clientNonce)) {
+          merged.push(item);
+          knownNonces.add(item.clientNonce);
+        }
+      }
+      try {
+        if (localStorage.getItem(previousGlobalKey)) localStorage.removeItem(previousGlobalKey);
+      } catch {}
+    }
+
+    state.userId = nextUserId;
+    state.items = merged;
+    persist();
+    renderList();
+    window.dispatchEvent(new CustomEvent('flowday:capture-queue-changed', {
+      detail: { count: state.items.length }
+    }));
+    if (navigator.onLine && window.FlowdayAuth?.getUser?.() && state.items.length) {
+      processQueue();
+    }
+  }
+
   function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items));
+      localStorage.setItem(storageKey(), JSON.stringify(state.items));
     } catch {
       // Storage full/unavailable: keep in-memory queue for this session.
     }
@@ -353,8 +394,9 @@
       }
     });
 
-    // Replay after auth restore if items persisted from a previous visit.
-    window.addEventListener('flowday:authenticated', () => {
+    // Replay after auth restore and isolate the outbox by account.
+    window.addEventListener('flowday:authenticated', (event) => {
+      switchUser(event.detail?.user?.id);
       if (navigator.onLine && state.items.length) processQueue();
     });
 
@@ -377,7 +419,9 @@
     open: openDialog,
     items: () => state.items.slice(),
     count: () => state.items.length,
-    key: STORAGE_KEY
+    key: storageKey,
+    baseKey: STORAGE_KEY,
+    switchUser
   };
 
   if (document.readyState === 'loading') {

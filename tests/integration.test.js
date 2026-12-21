@@ -79,14 +79,14 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
        WHERE table_schema='public' AND table_name IN
        ('tasks','time_entries','daily_plans','daily_reports','inbox_events',
         ('webhook_events'),'notifications','calendar_tokens','metric_snapshots',
-        'projects','period_reports','capture_requests')`);
+        'projects','period_reports','capture_requests','retired_task_ids')`);
     const names = tables.rows.map((row) => row.table_name);
-    for (const name of ['tasks', 'time_entries', 'daily_plans', 'daily_reports', 'inbox_events', 'webhook_events', 'projects', 'period_reports', 'capture_requests']) {
+    for (const name of ['tasks', 'time_entries', 'daily_plans', 'daily_reports', 'inbox_events', 'webhook_events', 'projects', 'period_reports', 'capture_requests', 'retired_task_ids']) {
       assert.ok(names.includes(name), `missing ${name}`);
     }
     const migrations = await query(`SELECT count(*)::int count, max(filename) latest FROM schema_migrations`);
-    assert.ok(migrations.rows[0].count >= 7);
-    assert.match(migrations.rows[0].latest, /0007/);
+    assert.ok(migrations.rows[0].count >= 8);
+    assert.match(migrations.rows[0].latest, /0008/);
   });
 
   test('login rejects bad password, accepts owner cookie, and protects APIs', async () => {
@@ -1141,6 +1141,11 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     assert.equal(exported.counts.projects >= 1, true);
     assert.equal(exported.counts.periodReports >= 2, true);
 
+    // Simulate an older export whose DATE column was serialized as ISO.
+    const exportedInsideTask = exported.data.tasks.find((task) => task.id === inTaskId);
+    assert.ok(exportedInsideTask, 'export should contain weekly inside task');
+    exportedInsideTask.due_date = '2099-05-20T00:00:00.000Z';
+
     const replaceImport = await api('/api/data/import', {
       method: 'POST',
       body: JSON.stringify({ ...exported, mode: 'replace', confirm: true })
@@ -1176,6 +1181,39 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
       importedPeriod.rows[0].content_md,
       new RegExp(`task=${inTaskId}(?![\\w-])`)
     );
+
+    const importedDue = await query(
+      `SELECT due_date::text FROM tasks
+        WHERE user_id=$1 AND title='M2_WEEK_INSIDE_MARKER'`,
+      [ownerId]
+    );
+    assert.equal(importedDue.rows[0].due_date, '2099-05-20');
+
+    // An old client/offline queue still holding pre-import IDs must not insert
+    // them after replace, even with a very new client timestamp.
+    const resurrection = await api('/api/tasks/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        tasks: [{
+          id: inTaskId,
+          title: 'OLD_ID_RESURRECTION_ATTEMPT',
+          status: 'doing',
+          createdAt: Date.parse('2099-01-01T00:00:00Z'),
+          updatedAt: Date.parse('2099-01-02T00:00:00Z'),
+          markdown: 'should not be written'
+        }]
+      })
+    });
+    assert.equal(resurrection.status, 200);
+    const retiredConflict = resurrection.body.conflicts.find((item) => item.id === inTaskId);
+    assert.ok(retiredConflict, 'expected id_retired conflict');
+    assert.equal(retiredConflict.reason, 'id_retired');
+    assert.equal(retiredConflict.retired, true);
+    const resurrected = await query(
+      `SELECT count(*)::int count FROM tasks WHERE user_id=$1 AND id=$2`,
+      [ownerId, inTaskId]
+    );
+    assert.equal(resurrected.rows[0].count, 0);
 
     await query(`DELETE FROM users WHERE id=$1`, [otherUserId]);
   });
@@ -1280,6 +1318,16 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     });
     assert.equal(newer.status, 200);
 
+    // Simulate details loaded on another client. A stale summary payload omits
+    // markdown/checklist and must not erase these large fields.
+    await query(
+      `UPDATE tasks
+         SET markdown='M3_DETAIL_MARKDOWN_BODY',
+             checklist=$2::jsonb
+       WHERE id=$1 AND user_id=$3`,
+      [taskId, JSON.stringify([{ id: 'c1', text: 'detail item', done: false }]), ownerId]
+    );
+
     const stale = await api('/api/tasks/sync', {
       method: 'POST',
       body: JSON.stringify({
@@ -1300,9 +1348,11 @@ describeIntegration('Flowday API + Postgres integration', { concurrency: false }
     assert.equal(staleConflict.task.title, 'M3 conflict cloud newer');
     assert.equal(Object.prototype.hasOwnProperty.call(staleConflict.task, 'markdown'), false);
 
-    const staleRow = await query(`SELECT title,status FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
+    const staleRow = await query(`SELECT title,status,markdown,checklist FROM tasks WHERE id=$1 AND user_id=$2`, [taskId, ownerId]);
     assert.equal(staleRow.rows[0].title, 'M3 conflict cloud newer');
     assert.equal(staleRow.rows[0].status, 'doing');
+    assert.equal(staleRow.rows[0].markdown, 'M3_DETAIL_MARKDOWN_BODY');
+    assert.equal(staleRow.rows[0].checklist[0].text, 'detail item');
 
     // Delete guard reports a dedicated deleted_remote conflict and never resurrects.
     const deletedTaskId = `m3-delete-conflict-${stamp}`;
